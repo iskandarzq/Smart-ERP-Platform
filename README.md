@@ -5,8 +5,6 @@ Dashboard for managers to efficiently supervise company production orders.
 
 ## Future improvements
 
-# Deferred List
-
 These were considered during design and deliberately left out to keep the prototype
 within the brief's 4–6 hour scope.
 
@@ -17,4 +15,5 @@ within the brief's 4–6 hour scope.
 | Rate limiting on `POST /api/auth/login` | Slows down password-guessing attacks | Only matters once the API is publicly deployed |
 | Structured logging with request IDs (e.g. pino) | Lets one request be traced through logs in production | Console logging is enough for local development |
 | Build step for `shared/` | Lets the server ship as compiled JavaScript | `shared/` exports TypeScript source, which tsx, ts-jest and Vite all read directly |
+| Sort orders by priority score (`sort=priority`) | Managers could see the most urgent orders first across all pages | The score is computed per row in TypeScript; sorting across pages would mean repeating the formula in SQL (`julianday`) and testing that both match |
 | Card layout for the order table on mobile | Easier to read on small screens | A horizontally scrollable table meets the responsive requirement |

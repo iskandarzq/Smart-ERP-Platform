@@ -32,7 +32,7 @@ Decisions confirmed with the user:
 1. **No controller layer.** Routes call the service directly, so HTTP concerns (req/res, status codes) would leak into either routes or service. Add thin **controllers**: the service stays HTTP-agnostic, is unit-testable with a fake repo, and can be lifted into a separate microservice unchanged (SRP).
 2. **Error flow is drawn backwards.** The error handler doesn't "send to the route". It's the *last Express middleware* and writes the response itself. Services and repositories should **throw typed domain errors** (`NotFoundError`, `ValidationError`, `InvalidStatusTransitionError`) and never know the handler exists. The handler maps them to 400/401/404/409/500. Also add the missing **repository → error path** (SQLite failures) and a **404 handler for unknown routes**.
 3. **Zod is drawn as a side call, but it belongs in the request pipeline.** Recommended chain: `helmet → cors → json → authenticate → validate(schema) → controller → service → repository`, with `errorHandler` last.
-4. **Priority score must be computed, not stored.** It depends on *days until the due date*, so a stored value goes stale every day. Make it a **pure function** `calculatePriority(order, now)` with an injected clock, so it's deterministic in tests. Trade-off to document: sorting by priority across pages would need the formula in SQL (`julianday`). For now, compute it in the service per page. Call it a rule-based heuristic in the docs rather than overselling it as "AI".
+4. **Priority score must be computed, not stored.** It depends on *days until the due date*, so a stored value goes stale every day. Make it a **pure function** `calculatePriority(order, now)`, with `now` passed as a parameter (no Clock abstraction), so it's deterministic in tests. Trade-off to document: sorting by priority across pages would need the formula in SQL (`julianday`). Decided: compute it in the service per row and don't offer `sort=priority` for now. Call it a rule-based heuristic in the docs rather than overselling it as "AI".
 5. **Depend on interfaces.** Define an `OrderRepository` interface with a `SqliteOrderRepository` implementation, and wire everything in one **composition root** (manual DI, no container library). This lets you swap SQLite for Postgres and pass a fake in tests (DIP).
 6. **App factory.** `createApp(deps)` builds the Express app without listening, and `server.ts` handles listening and graceful shutdown. Supertest can then hit the app with an in-memory `:memory:` DB.
 7. **IDs.** Prefer UUIDs (`crypto.randomUUID()`) over autoincrement integers. Services can generate them without coordinating with the DB, which suits the microservices story. Display a short form in the UI.
@@ -47,7 +47,7 @@ Decisions confirmed with the user:
 
 ### API contract (to confirm at implementation)
 - `POST /api/auth/login` → `{ token }`
-- `GET /api/orders?page=&limit=&status=&sort=dueDate|priority` → `{ data: Order[], meta: { page, limit, total } }`
+- `GET /api/orders?page=&limit=&status=&sort=dueDate|createdAt` → `{ data: Order[], meta: { page, limit, total } }`
 - `POST /api/orders` → `201 Order`
 - `PATCH /api/orders/:id` with body `{ status }` → `200 Order` (404 if unknown, 409 if the transition is illegal)
 - Errors: `{ error: { code, message, details? } }`
@@ -70,7 +70,7 @@ Smart-ERP/
 ├─ shared/                   # one place for each contract
 │  ├─ package.json  tsconfig.json
 │  └─ src/
-│     ├─ order-status.ts     # OrderStatus const enum + allowed transitions map
+│     ├─ order-status.ts     # ORDER_STATUSES (as const) + transitions map + canTransitionStatus
 │     ├─ order.schemas.ts    # createOrderSchema, updateStatusSchema, listOrdersQuerySchema
 │     ├─ auth.schemas.ts     # loginSchema
 │     ├─ dto.ts              # OrderDto, PaginatedResponse<T>, ApiError (z.infer types)
@@ -108,9 +108,7 @@ Smart-ERP/
 │  │  │  ├─ error-handler.ts # AppError → HTTP status mapping
 │  │  │  └─ not-found.ts
 │  │  └─ common/
-│  │     ├─ errors.ts        # AppError hierarchy
-│  │     ├─ logger.ts        # pino, request id
-│  │     └─ clock.ts         # Clock interface for testable time
+│  │     └─ errors.ts        # AppError hierarchy
 │  └─ tests/
 │     ├─ unit/               # priority-score, status-transition, order.service (fake repo), schemas
 │     ├─ integration/        # orders.api.test.ts, auth.api.test.ts (supertest + :memory:)
