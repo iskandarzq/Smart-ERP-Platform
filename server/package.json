@@ -1,0 +1,6 @@
+{
+  "name": "@smart-erp/server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Express REST API for production orders"
+}

@@ -1,0 +1,6 @@
+{
+  "name": "@smart-erp/client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Vue 3 production order dashboard"
+}

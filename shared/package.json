@@ -1,0 +1,6 @@
+{
+  "name": "@smart-erp/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contracts shared by client and server: Zod schemas, enums and DTO types"
+}
