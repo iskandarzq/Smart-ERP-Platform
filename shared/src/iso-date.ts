@@ -12,3 +12,14 @@ export function toIsoDate(date: Date): string {
 export function addDays(isoDate: string, days: number): string {
   return toIsoDate(new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * MS_PER_DAY));
 }
+
+/**
+ * Whole calendar days from `fromIsoDate` to `toIsoDate` (negative when `to` is earlier).
+ * Both are UTC midnights, so the difference is an exact multiple of a day; Math.round only
+ * guards against floating-point noise.
+ */
+export function daysBetween(fromIsoDate: string, toIsoDate: string): number {
+  const from = Date.parse(`${fromIsoDate}T00:00:00Z`);
+  const to = Date.parse(`${toIsoDate}T00:00:00Z`);
+  return Math.round((to - from) / MS_PER_DAY);
+}

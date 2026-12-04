@@ -6,12 +6,13 @@ import {
   toIsoDate,
   type CreateOrderInput,
   type ListOrdersQuery,
+  type OrderDto,
   type OrderStatus,
   type PaginatedResponse,
   type UpdateOrderStatusInput,
 } from '@smart-erp/shared';
 import { InvalidStatusTransitionError, NotFoundError, ValidationError } from '../../common/errors';
-import type { Order } from './order';
+import { toOrderDto } from './order.mapper';
 import type { OrderRepository } from './order.repository';
 
 /**
@@ -30,8 +31,11 @@ export class OrderService {
    * One page of orders plus pagination metadata. Pages are an API concept; the repository
    * speaks limit/offset, so the conversion happens here. A page past the end returns an empty
    * `data` with the real `total` rather than an error, so the client can still render the pager.
+   *
+   * Every method returns OrderDto: the priority score is added here, on the way out, from the
+   * caller's `now`. One `now` per request means every row in a page scores against the same day.
    */
-  async list(query: ListOrdersQuery): Promise<PaginatedResponse<Order>> {
+  async list(query: ListOrdersQuery, now: Date): Promise<PaginatedResponse<OrderDto>> {
     const { page, limit, status, sort } = query;
     const { items, total } = await this.orders.findMany({
       status,
@@ -39,7 +43,7 @@ export class OrderService {
       limit,
       offset: (page - 1) * limit,
     });
-    return { data: items, meta: { page, limit, total } };
+    return { data: items.map((order) => toOrderDto(order, now)), meta: { page, limit, total } };
   }
 
   /**
@@ -50,7 +54,7 @@ export class OrderService {
    * current date. Today counts as valid. Plain string comparison is safe because zero-padded
    * YYYY-MM-DD sorts in date order; "today" is the UTC date, as everywhere else in the app.
    */
-  async create(input: CreateOrderInput, now: Date): Promise<Order> {
+  async create(input: CreateOrderInput, now: Date): Promise<OrderDto> {
     if (input.dueDate < toIsoDate(now)) {
       throw new ValidationError([{ path: 'dueDate', message: 'Due date cannot be in the past' }]);
     }
@@ -58,7 +62,8 @@ export class OrderService {
     // Copy the allowed fields by name instead of passing `input` through, so nothing else
     // can reach storage even if the schema stops rejecting unknown keys.
     const { productName, quantity, dueDate } = input;
-    return this.orders.create({ productName, quantity, dueDate }, now);
+    const created = await this.orders.create({ productName, quantity, dueDate }, now);
+    return toOrderDto(created, now);
   }
 
   /**
@@ -72,7 +77,7 @@ export class OrderService {
    * Edge case: another write could land between the failed UPDATE and the follow-up read, so the
    * `from` in the 409 message could be a moment out of date. The data itself is always correct.
    */
-  async updateStatus(id: string, input: UpdateOrderStatusInput, now: Date): Promise<Order> {
+  async updateStatus(id: string, input: UpdateOrderStatusInput, now: Date): Promise<OrderDto> {
     const { status } = input;
     const updated = await this.orders.updateStatus(
       id,
@@ -81,7 +86,7 @@ export class OrderService {
       now,
     );
     if (updated) {
-      return updated;
+      return toOrderDto(updated, now);
     }
 
     const current = await this.orders.findById(id);

@@ -1,0 +1,528 @@
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> Add the priority score to orders (no auth, no tests yet). Plan first and wait
+  for my approval, the same as before.
+
+  Follow the formula and rules in the brief, docs/ARCHITECTURE_PLAN.md and
+  CLAUDE.md. If the formula isn't fully written down, list the gaps as
+  decisions for me rather than inventing them.
+
+  Points to cover in the plan:
+
+  Computed vs stored: if the score depends on the current date (e.g. days until
+  due), I expect it to be computed when read, using now passed in from the
+  controller, not stored in the database where it would go stale. Confirm or
+  explain otherwise.
+  Where it lives: the calculation is business logic, so it belongs in the
+  service layer or the order.mapper.ts the architecture plan mentions, as a
+  pure function that takes now, not in SQL or the controller.
+  shared/ changes: adding priorityScore to the shared Order DTO is fine, but
+  list exactly what changes in shared/.
+  Sorting by priority: if the brief or plan expects ?sort=priority, explain how
+  that works with a computed score and list it as a decision for me.
+
+  GET, POST and PATCH responses should all include the score.
+
+  Verify with typecheck, lint and format, then curl.exe: GET shows a score on
+  every order, POST and PATCH responses include it, and work out two orders'
+  scores by hand to confirm they match the formula. Remind me to reseed if
+  anything changes data.
+
+  When finished, give me a short explanation of each changed file for the
+  interview, including why the score is computed rather than stored.
+
+● I'll start by reading the architecture plan and the current order code.
+
+  Searched for 1 pattern, read 1 file, ran 2 shell commands (ctrl+o to expand)
+
+● The brief only says "higher quantity and closer due date = higher priority".
+  I'll check whether the README or the logs pin down a formula anywhere.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● No formula is specified anywhere, only the direction (higher quantity and
+  earlier due date means higher priority) and the signature
+  calculatePriority(order, now), so I need your decisions on the gaps before
+  finalising the plan. · summary
+
+● Answered Claude's questions:
+  ⎿  · The brief gives no priority formula, only 'higher quantity and closer due
+     date = higher priority'. Which formula should calculatePriority(order,
+     now) use? → Weighted 0–100 (Recommended)
+     · What priority score should completed orders get? (Completed is terminal,
+     so no work is left.) → Always 0 (Recommended)
+     · How should overdue orders score in the due-date part of the formula? →
+     Cap at max (Recommended)
+
+● Decisions recorded. One quick check of the dev port for the verification
+  commands, then I'll write the plan.
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-b64f-add-the-s
+     himmering-sketch.md · /plan to edit
+     Plan: priority score on orders (no auth, no tests)
+
+     Context
+
+     The brief's optional "AI-driven" feature: a mock priority score per order
+     from Quantity and Due Date ("higher quantity and closer due date = higher
+     priority"). OrderDto.priorityScore: number already exists in shared/. The
+     server currently returns Order (OrderDto minus the score) from GET, POST
+     and PATCH. This step makes all three return OrderDto with the score.
+
+     The brief gives no formula. You decided the gaps:
+
+     - Formula: weighted, integer 0–100. 70% due-date urgency (linear over a
+       30-day horizon) plus 30% quantity (log10 scale up to QUANTITY_MAX).
+     - Completed orders: always 0.
+     - Overdue: capped at full urgency, the same as due today.
+
+     Computed vs stored: confirmed
+
+     The score depends on days until due, so a stored value would be wrong the
+     day after it was written. That would mean a nightly job or a recompute on
+     every read anyway, plus a column that can disagree with its inputs. So it's
+     computed on read from now. The controller already creates new Date() for
+     POST and PATCH. GET gets the same treatment, so each request uses one now
+     and every row in a page scores against the same "today". There's no
+     migration and the seed data doesn't change.
+
+     sort=priority: stays deferred (already decided)
+
+     Neither the brief nor the architecture plan requires ?sort=priority.
+     CLAUDE.md and README "Future improvements" already defer it, so nothing
+     changes here. Why: the score is computed per row in TypeScript after
+     LIMIT/OFFSET. Sorting a page of 20 by score would only reorder that page,
+     which looks correct on page 1 and is wrong across pages. Correct cross-page
+     sorting means repeating the formula in SQL (julianday(due_date) -
+     julianday(@today), log10(quantity), and SQLite needs its math functions for
+     that) and testing that both versions agree. Its status as a future
+     improvement stays as it is.
+
+     Formula (goes in a doc comment in priority-score.ts)
+
+     if status = completed                  → 0
+     daysUntilDue = dueDate − today          (whole UTC calendar days; negative
+     = overdue)
+     urgency      = clamp(1 − daysUntilDue / 30, 0, 1)      // overdue/today =
+     1, ≥30 days = 0
+     qtyScore     = log10(quantity) / log10(QUANTITY_MAX)   // 1 → 0, 1,000 →
+     0.5, 1,000,000 → 1
+     score        = round(100 × (0.7 × urgency + 0.3 × qtyScore))
+
+     Why log10 for quantity: a linear scale against 1,000,000 would put every
+     realistic order at about 0. Taking the log means 10 vs 10,000 still makes a
+     visible difference.
+
+     Changes (bottom-up)
+
+     shared/ (one addition, no type changes)
+
+     - shared/src/iso-date.ts: add daysBetween(fromIsoDate, toIsoDate): number,
+       a whole-day difference that reuses the existing MS_PER_DAY. It goes next
+       to addDays because the client will want the same "due in N days" maths
+       later (DRY).
+     - shared/src/dto.ts: comment only. Add the range "0–100, higher = more
+       urgent; 0 for completed" to the priorityScore doc comment. OrderDto is
+       unchanged.
+     - No schema changes. ORDER_SORT_FIELDS stays ['dueDate', 'createdAt'].
+
+     server/
+
+     - New server/src/modules/orders/priority-score.ts: calculatePriority(order:
+       Pick<Order, 'quantity' | 'dueDate' | 'status'>, now: Date): number. It's
+       a pure function with named constants (URGENCY_HORIZON_DAYS = 30,
+       URGENCY_WEIGHT = 0.7, QUANTITY_WEIGHT = 0.3) and reuses QUANTITY_MAX,
+       toIsoDate and daysBetween from shared/. It takes Pick<…> rather than the
+       whole Order because it only needs those three fields, which keeps unit
+       tests small (interface segregation).
+     - New server/src/modules/orders/order.mapper.ts: toOrderDto(order: Order,
+       now: Date): OrderDto returns { ...order, priorityScore:
+       calculatePriority(order, now) }. This is the "domain → DTO" half of the
+       mapper in the architecture plan. Row → domain (toOrder) stays in
+       sqlite-order.repository.ts, because that file is deliberately the only
+       one that knows column names. I'll note this deviation from the plan's
+       "row ↔ domain ↔ DTO" comment.
+     - order.service.ts:
+       - list(query, now) returns PaginatedResponse<OrderDto> and maps items
+         through toOrderDto.
+       - create and updateStatus return toOrderDto(saved, now). Both already
+         receive now, so the same instant drives createdAt/updatedAt and the
+         score.
+       - Mapping here keeps the repository free of business logic and the
+         controller free of domain logic.
+     - order.controller.ts: list passes new Date(), the same as the other two
+       handlers. Update the comment about reading now at the HTTP edge.
+     - Unchanged: repository interface and SQLite implementation, routes,
+       container, migrations, seed.
+
+     Verification
+
+     1. npm run typecheck, npm run lint, npm run format:check all exit 0.
+     2. npm run db:seed -w server, then npm run dev -w server (port 3000).
+     3. curl.exe:
+        - GET /api/orders?limit=100: every row has an integer priorityScore
+          between 0 and 100, and the three completed seed orders show 0.
+        - POST /api/orders: the 201 body includes priorityScore.
+        - PATCH /api/orders/:id: the 200 body includes priorityScore. Moving an
+          order to completed returns 0.
+     4. Check by hand against the seed rows (due dates are relative to the seed
+        day, so these hold if the seed ran today):
+        - Stainless Bolt M8x40 (10,000, due +1, not completed): urgency 1 − 1/30
+          = 0.9667; qty 4/6 = 0.6667 → round(67.67 + 20.00) = 88
+        - Conveyor Belt Segment (60, due +14): urgency 1 − 14/30 = 0.5333; qty
+          log10(60)/6 = 0.2964 → round(37.33 + 8.89) = 46
+        - Extra checks: Hydraulic Valve (40, overdue −1, capped) → round(70 +
+          8.01) = 78; Injection Mould (12, due +30) → round(0 + 5.40) = 5.
+     5. Reminder: POST/PATCH in step 3 change data, so run npm run db:seed -w
+        server afterwards. The code change itself needs no migration or reseed.
+
+     Recommended, not in this step
+
+     - Jest unit tests for calculatePriority: the boundaries at 0, 30 and 31
+       days, overdue, completed, and quantity 1 vs max. Also update the service
+       tests to assert the DTO shape.
+     - README section explaining the formula and calling it a rule-based
+       heuristic, not ML.
+     - sort=priority via SQL, as already listed in README Future improvements.
+
+● Plan approved. Implementing bottom-up, starting with shared/.
+
+  Read 4 files (ctrl+o to expand)
+
+● Update(shared\src\iso-date.ts)
+  ⎿  Added 11 lines
+      12  export function addDays(isoDate: string, days: number): string
+          {
+      13    return toIsoDate(new Date(Date.parse(`${isoDate}T00:00:00Z`)
+          + days * MS_PER_DAY));
+      14  }
+      15 +                                                               
+      16 +/**                                                            
+      17 + * Whole calendar days from `fromIsoDate` to `toIsoDate` (negat
+         +ive when `to` is earlier).                                     
+      18 + * Both are UTC midnights, so the difference is an exact multip
+         +le of a day; Math.round only                                   
+      19 + * guards against floating-point noise.                        
+      20 + */                                                            
+      21 +export function daysBetween(fromIsoDate: string, toIsoDate: str
+         +ing): number {                                                 
+      22 +  const from = Date.parse(`${fromIsoDate}T00:00:00Z`);         
+      23 +  const to = Date.parse(`${toIsoDate}T00:00:00Z`);             
+      24 +  return Math.round((to - from) / MS_PER_DAY);                 
+      25 +}                                                              
+
+● Update(shared\src\dto.ts)
+  ⎿  Added 4 lines, removed 1 line
+      11    status: OrderStatus;
+      12    /** Calendar date `YYYY-MM-DD`, with no time or timezone. */
+      13    dueDate: string;
+      14 -  /** Computed when read, from quantity and days until due. Nev
+         -er stored, because it changes daily. */                        
+      14 +  /**                                                          
+      15 +   * Integer 0–100, higher = more urgent; always 0 for complete
+         +d orders. Computed when read,                                  
+      16 +   * from quantity and days until due. Never stored, because it
+         + changes daily.                                                
+      17 +   */                                                          
+      18    priorityScore: number;
+      19    /** ISO 8601 UTC timestamp. */
+      20    createdAt: string;
+
+● Write(server\src\modules\orders\priority-score.ts)
+  ⎿  Wrote 50 lines to server\src\modules\orders\priority-score.ts
+       1 // Rule-based priority heuristic (the brief's mock "AI" score).
+         A pure function of the order and
+       2 // `now`: no clock, no I/O, so the same inputs always give the s
+         ame score and tests need no mocks.
+       3 import { daysBetween, QUANTITY_MAX, toIsoDate } from '@smart-erp
+         /shared';
+       4 import type { Order } from './order';
+       5
+       6 /** Orders due this many days out or more get no urgency points.
+          */
+     … +44 lines (ctrl+o to expand)
+
+● Write(server\src\modules\orders\order.mapper.ts)
+  ⎿  Wrote 10 lines to server\src\modules\orders\order.mapper.ts
+       1 // Domain → API mapping for orders. Row → domain (`toOrder`) sta
+         ys in sqlite-order.repository.ts,
+       2 // because that file is deliberately the only one that knows the
+          table's column names.
+       3 import type { OrderDto } from '@smart-erp/shared';
+       4 import type { Order } from './order';
+       5 import { calculatePriority } from './priority-score';
+       6
+       7 /** Adds the computed fields to a stored order. `now` decides "t
+         oday" for the priority score. */
+     … +3 lines (ctrl+o to expand)
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 2 lines, removed 1 line
+       6    toIsoDate,
+       7    type CreateOrderInput,
+       8    type ListOrdersQuery,
+       9 +  type OrderDto,                                               
+      10    type OrderStatus,
+      11    type PaginatedResponse,
+      12    type UpdateOrderStatusInput,
+      13  } from '@smart-erp/shared';
+      14  import { InvalidStatusTransitionError, NotFoundError, Validatio
+          nError } from '../../common/errors';
+      14 -import type { Order } from './order';                          
+      15 +import { toOrderDto } from './order.mapper';                   
+      16  import type { OrderRepository } from './order.repository';
+      17 
+      18  /**
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 4 lines, removed 1 line
+      31     * One page of orders plus pagination metadata. Pages are an
+          API concept; the repository
+      32     * speaks limit/offset, so the conversion happens here. A pag
+          e past the end returns an empty
+      33     * `data` with the real `total` rather than an error, so the
+          client can still render the pager.
+      34 +   *                                                           
+      35 +   * Every method returns OrderDto: the priority score is added
+         + here, on the way out, from the                                
+      36 +   * caller's `now`. One `now` per request means every row in a
+         + page scores against the same day.                             
+      37     */
+      35 -  async list(query: ListOrdersQuery): Promise<PaginatedResponse
+         -<Order>> {                                                     
+      38 +  async list(query: ListOrdersQuery, now: Date): Promise<Pagina
+         +tedResponse<OrderDto>> {                                       
+      39      const { page, limit, status, sort } = query;
+      40      const { items, total } = await this.orders.findMany({
+      41        status,
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 1 line, removed 1 line
+      43        limit,
+      44        offset: (page - 1) * limit,
+      45      });
+      46 -    return { data: items, meta: { page, limit, total } };      
+      46 +    return { data: items.map((order) => toOrderDto(order, now))
+         +, meta: { page, limit, total } };                              
+      47    }
+      48 
+      49    /**
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 1 line, removed 1 line
+      54     * current date. Today counts as valid. Plain string comparis
+          on is safe because zero-padded
+      55     * YYYY-MM-DD sorts in date order; "today" is the UTC date, a
+          s everywhere else in the app.
+      56     */
+      57 -  async create(input: CreateOrderInput, now: Date): Promise<Ord
+         -er> {                                                          
+      57 +  async create(input: CreateOrderInput, now: Date): Promise<Ord
+         +erDto> {                                                       
+      58      if (input.dueDate < toIsoDate(now)) {
+      59        throw new ValidationError([{ path: 'dueDate', message: 'D
+          ue date cannot be in the past' }]);
+      60      }
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 2 lines, removed 1 line
+      62      // Copy the allowed fields by name instead of passing `inpu
+          t` through, so nothing else
+      63      // can reach storage even if the schema stops rejecting unk
+          nown keys.
+      64      const { productName, quantity, dueDate } = input;
+      65 -    return this.orders.create({ productName, quantity, dueDate 
+         -}, now);                                                       
+      65 +    const created = await this.orders.create({ productName, qua
+         +ntity, dueDate }, now);                                        
+      66 +    return toOrderDto(created, now);                           
+      67    }
+      68 
+      69    /**
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 1 line, removed 1 line
+      77     * Edge case: another write could land between the failed UPD
+          ATE and the follow-up read, so the
+      78     * `from` in the 409 message could be a moment out of date. T
+          he data itself is always correct.
+      79     */
+      80 -  async updateStatus(id: string, input: UpdateOrderStatusInput,
+         - now: Date): Promise<Order> {                                  
+      80 +  async updateStatus(id: string, input: UpdateOrderStatusInput,
+         + now: Date): Promise<OrderDto> {                               
+      81      const { status } = input;
+      82      const updated = await this.orders.updateStatus(
+      83        id,
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 1 line, removed 1 line
+      86        now,
+      87      );
+      88      if (updated) {
+      89 -      return updated;                                          
+      89 +      return toOrderDto(updated, now);                         
+      90      }
+      91 
+      92      const current = await this.orders.findById(id);
+
+● Update(server\src\modules\orders\order.controller.ts)
+  ⎿  Added 3 lines, removed 2 lines
+      28  }
+      29 
+      30  export function createOrderController(service: OrderService): O
+          rderController {
+      31 +  // `now` is read here, at the HTTP edge, and nowhere else: it
+         + drives timestamps and the priority                            
+      32 +  // score, and passing it in keeps the service deterministic i
+         +n tests.                                                       
+      33    return {
+      34      list: async (_req, res) => {
+      35        const { query } = res.locals.validated;
+      34 -      res.json(await service.list(query));                     
+      36 +      res.json(await service.list(query, new Date()));         
+      37      },
+      38 
+      37 -    // `now` is read here, at the HTTP edge, so the service sta
+         -ys deterministic in tests.                                     
+      39      create: async (_req, res) => {
+      40        const { body } = res.locals.validated;
+      41        res.status(201).json(await service.create(body, new Date(
+          )));
+
+● Those diagnostics came from the edits midway through. Now running the full
+  checks:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint pass. The format warning is in docs/AI_USAGE_LOG.md, a file
+  I haven't touched. I'll confirm that, then seed the database and start the
+  server.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● docs/AI_USAGE_LOG.md has uncommitted edits that are yours (the file is open in
+  your IDE), so I'm leaving it alone. Starting the server:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● All four hand-calculated values match (88, 46, 78, 5), and the completed
+  orders show 0. Now POST and PATCH:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The POST result also checks out by hand: 1,000 units due in 10 days gives
+  urgency 1 − 10/30 = 0.667 and quantity 3/6 = 0.5, so round(46.67 + 15) = 62.
+  I'll stop the server.
+
+● Stop Task
+  ⎿  npm run dev -w server · stopped
+
+● GET, POST and PATCH now all return priorityScore. Typecheck and lint pass, and
+  the curl checks match the formula.
+
+  Verification
+  - Typecheck and lint: both pass.
+  - Format check: the only warning is in docs/AI_USAGE_LOG.md. That file has
+    uncommitted edits of yours, so I didn't reformat it. Run npx prettier
+    --write docs/AI_USAGE_LOG.md when you're ready.
+  - GET: all 10 seed orders have an integer score from 0 to 100, and the 3
+    completed orders score 0.
+  - Hand checks against the seed data:
+
+  ┌───────────┬──────────┬─────────┬─────────┬─────────────┬──────────┬─────┐
+  │   Order   │ Quantity │   Due   │ Urgency │  Quantity   │ Expected │ API │
+  │           │          │         │         │    part     │          │     │
+  ├───────────┼──────────┼─────────┼─────────┼─────────────┼──────────┼─────┤
+  │ Stainless │          │         │ 1 −     │             │          │     │
+  │  Bolt     │ 10,000   │ in 1    │ 1/30 =  │ 4/6 → 20.0  │ 88       │ 88  │
+  │ M8x40     │          │ day     │ 0.967 → │             │          │     │
+  │           │          │         │  67.7   │             │          │     │
+  ├───────────┼──────────┼─────────┼─────────┼─────────────┼──────────┼─────┤
+  │ Conveyor  │          │         │ 1 −     │ log10(60)/6 │          │     │
+  │ Belt      │ 60       │ in 14   │ 14/30 = │  = 0.296 →  │ 46       │ 46  │
+  │ Segment   │          │ days    │  0.533  │ 8.9         │          │     │
+  │           │          │         │ → 37.3  │             │          │     │
+  ├───────────┼──────────┼─────────┼─────────┼─────────────┼──────────┼─────┤
+  │ Hydraulic │          │ 1 day   │ capped  │             │          │     │
+  │  Valve    │ 40       │ overdue │ at 1 →  │ 8.0         │ 78       │ 78  │
+  │ HV-200    │          │         │ 70      │             │          │     │
+  ├───────────┼──────────┼─────────┼─────────┼─────────────┼──────────┼─────┤
+  │ Injection │          │ in 30   │         │             │          │     │
+  │  Mould    │ 12       │ days    │ 0       │ 5.4         │ 5        │ 5   │
+  │ Insert    │          │         │         │             │          │     │
+  └───────────┴──────────┴─────────┴─────────┴─────────────┴──────────┴─────┘
+
+  - POST: returned 201 with priorityScore: 62. By hand: 1,000 units due in 10
+    days gives 46.67 + 15 = 61.67, which rounds to 62.
+  - PATCH: returned 200 with the score in both cases. PCB Controller Board moved
+    in_progress → completed and dropped to 0. Stainless Bolt moved pending →
+    in_progress and stayed at 88, because status only matters once an order is
+    completed.
+
+  Reminder: the POST and PATCH checks changed your data (one new order, two
+  status changes). Run npm run db:seed -w server to reset it. The code change
+  itself needs no migration or reseed.
+
+  Changed files, for the interview
+
+  Why the score is computed rather than stored: it depends on how many days are
+  left until the due date, so a stored value would be wrong the next day.
+  Storing it would also need a nightly job to keep it fresh, and a column that
+  can disagree with the quantity and due date it came from. Computing it when
+  the order is read costs a few arithmetic operations per row and is always
+  correct. The one trade-off is that the database can't sort by it, which is why
+  sort=priority stays deferred.
+
+  - shared/src/iso-date.ts: new daysBetween(from, to) gives the whole-day
+    difference between two dates. It sits next to addDays and reuses the same
+    MS_PER_DAY constant. It's in shared/ because the client will want the same
+    "due in N days" calculation later.
+  - shared/src/dto.ts: comment only. The doc comment on priorityScore now states
+    its range (0–100, 0 for completed). The OrderDto type didn't change,
+    because the GET step already planned for the field.
+  - server/src/modules/orders/priority-score.ts (new): calculatePriority(order,
+    now) is a pure function holding the formula. The weights and the 30-day
+    window are named constants, and the doc comment states the formula, so it
+    reads the same as in the README.
+    - It reads no clock and touches no database, so the same inputs always give
+      the same score and tests need no mocks.
+    - It takes only the three fields it uses (quantity, dueDate, status), so
+      tests don't have to build a whole order.
+    - Quantity uses a log10 scale because a straight line up to 1,000,000 would
+      put every realistic order near 0.
+  - server/src/modules/orders/order.mapper.ts (new): toOrderDto(order, now)
+    turns a stored order into the API shape by adding the score.
+    - This differs slightly from the architecture plan, which had the mapper
+      also turn database rows into orders. That conversion stays in the SQLite
+      repository on purpose, so it remains the only file that knows the table's
+      column names.
+  - server/src/modules/orders/order.service.ts: list, create and updateStatus
+    now return OrderDto and add the score through the mapper. list now takes
+    now, so every row on a page is scored against the same day. The repository
+    still knows nothing about scoring, and the controller still has no business
+    logic.
+  - server/src/modules/orders/order.controller.ts: list now passes new Date(),
+    like the other two handlers. The comment says the controller is the only
+    place that reads the clock.
+
+  sort=priority: unchanged. It stays a future improvement in the README. Because
+  the score is calculated after the database has picked a page, sorting by it
+  would only reorder the 20 rows on that page. Sorting correctly across pages
+  would mean writing the formula a second time in SQL and testing that both
+  versions agree.
+
+  Recommended, not implemented
+
+  - Jest unit tests for calculatePriority: due in 0, 30 and 31 days, overdue,
+    completed, and quantity 1 vs the maximum.
+  - A README section on the formula that calls it a rule-based heuristic rather
+    than machine learning.

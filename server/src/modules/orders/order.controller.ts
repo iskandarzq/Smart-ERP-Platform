@@ -28,13 +28,14 @@ export interface OrderController {
 }
 
 export function createOrderController(service: OrderService): OrderController {
+  // `now` is read here, at the HTTP edge, and nowhere else: it drives timestamps and the priority
+  // score, and passing it in keeps the service deterministic in tests.
   return {
     list: async (_req, res) => {
       const { query } = res.locals.validated;
-      res.json(await service.list(query));
+      res.json(await service.list(query, new Date()));
     },
 
-    // `now` is read here, at the HTTP edge, so the service stays deterministic in tests.
     create: async (_req, res) => {
       const { body } = res.locals.validated;
       res.status(201).json(await service.create(body, new Date()));
