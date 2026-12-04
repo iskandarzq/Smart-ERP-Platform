@@ -21,3 +21,8 @@ export function openDatabase(filename: string): Db {
   }
   return db;
 }
+
+/** Throws if the database can't answer a trivial query (closed handle, unreadable file). */
+export function pingDatabase(db: Db): void {
+  db.prepare('SELECT 1').get();
+}
