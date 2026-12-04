@@ -166,8 +166,6 @@ When finished, give me a short explanation of each changed file: what it does an
 - Ensured AI to keep strict typing
 - Included the now parameter during implementation of POST api endpoint.
 
-
-
 ### 8. Implement PATCH api endpoint (Claude Code, plan + manual mode)
 
 - **Asked:** Implement PATCH for order status only (no auth or priority score). Plan first and wait for my approval, the same as before.
@@ -197,8 +195,7 @@ When finished, give me a short explanation of each changed file: what it does an
 
 - **My Response 1**
 - 1. Chose recommended option: 409 (Recommended)
-No special case: pending → pending isn't in ORDER_STATUS_TRANSITIONS, so canTransitionStatus already rejects it and the response is 409 INVALID_STATUS_TRANSITION. The client only shows legal moves, so a same-status request means the UI is stale, e.g. another manager already moved the order. That manager gets told instead of a silent success.
-
+     No special case: pending → pending isn't in ORDER_STATUS_TRANSITIONS, so canTransitionStatus already rejects it and the response is 409 INVALID_STATUS_TRANSITION. The client only shows legal moves, so a same-status request means the UI is stale, e.g. another manager already moved the order. That manager gets told instead of a silent success.
 
 - **AI Output 2** AI implemented functional data flow to allow user to update order status (full log in docs/ai-logs/07-patch-api-endpoint.txt)
 
