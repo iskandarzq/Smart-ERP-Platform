@@ -67,4 +67,66 @@
 - Env scope: No need for JWT_SECRET due to no auth
 - The database follows the table model in README.md, constants 120 and 1000000 appear both in TS and SQL, so must be commented
 - Specified the AI to pass 'now' into repository, it wasnt doing it before, to better reflect "time-dependant" functions
-- Made a note that I will write the SQL Repo myself, so AI didn't implement it
+
+
+### 5. App Skeleton (Claude Code, plan + manual mode)
+- **Asked:** Plan the app skeleton in step 5 of @docs/ARCHITECTURE_PLAN.md , without the order routes.  Include the following: common/errors.ts (AppError hierarchy: ValidationError, NotFoundError, InvalidStatusTransitionError), middleware/error-handler.ts (maps errors to the ApiErrorBody shape in shared/), middleware/not-found.ts, middleware/validate.ts (Express 5 makes query read-only, so pass parsed data via res.locals), app.ts with createApp(deps), server.ts (loadEnv -> openDatabase -> runMigrations -> listen, with graceful shutdown), containers.ts, helmet, CORS for the Vite dev URL (add CORS_ORIGIN to the env schema and .env.example), and GET /api/health. Add a dev script using tsx watch. Leave a clearly marked place in createApp and container.ts where I will mount my order router. Do not write the SQLite repository, service, controller, or order routes. List the design decisions that need my approval first.
+
+- **AI Output 1** Asked me 4 different design decision it had to confirm with me before implementation.
+- 1. Express 5 makes req.query read-only. Where should validate() put the parsed data for your order controllers to read?
+- 2. How should the marked place for mounting your order router look in createApp and container.ts?
+- 3. What should GET /api/health check?
+- 4. express.json() raises its own errors for malformed JSON (400) and oversized bodies (413), and the shared ErrorCode union has no exact code for them. How should they map?
+
+- **My Response 1**
+- 1. Chose recommended option: (
+All in res.locals (Recommended)
+body, query and params all go to res.locals.validated. req.* stays raw. One place to read from, and a ValidatedHandler<typeof schemas> type gives the controller the parsed types.)
+  2. Chose recommended option: (Commented placeholder (Recommended)
+A clearly marked TODO block in both files. When you're ready you add a required `orderRouter: Router` to AppDeps, and the compiler then makes container.ts supply it. No dead code paths.)
+  3. Chose recommended option: (Process + DB ping (Recommended)
+Runs `SELECT 1` through an injected checkDatabase() function. Returns 200 { status: 'ok' }, or 503 if the database is unusable. It's public (no token), and the app still doesn't import SQLite directly.)
+  4. Chose recommended option: Reuse VALIDATION_ERROR (Recommended)
+Malformed JSON → 400 and too large → 413, both with code VALIDATION_ERROR and a clear message. No change to shared/.
+
+- **AI Output 2** AI created plan to add frontend skeleton, includes: error handling middleware, validation middleware, containers, CORS
+
+- **What I changed / checked**
+- Handled issue with Express 5 regarding req.query and TypeScript strict handling, ensures all req.* commands are valid and do not return TypeError
+- Checked npm internal error, due to arborist bug triggered by workspace install, fixed by running plain npm install
+- Accepted AI's recommendation to handle 4xx status errors, making them a dedicated VALIDATION_ERROR instead of 500 (Internal Server Error)
+
+
+### 5. App Skeleton (Claude Code, plan + manual mode)
+- **Asked:** Implement GET /api/orders only (no POST, PATCH or auth). Plan first and wait for my approval, the same as step 5.
+
+Build it bottom-up, following docs/ARCHITECTURE_PLAN.md and the existing patterns:
+
+SqliteOrderRepository implementing the existing OrderRepository interface's list method. Parameterized queries only. Pagination via LIMIT/OFFSET plus a separate COUNT(*) that uses the same WHERE clause. Whatever filters listOrdersQuerySchema defines become optional WHERE fragments. Sorting goes through a whitelist map from sort key to column name, never interpolating user input. Map snake_case rows to the shared camelCase Order type in one function.
+OrderService that depends on the OrderRepository interface, not the SQLite class.
+Controller typed with ValidatedHandler<typeof schemas> that reads res.locals.validated.query.
+createOrderRouter(controller) following the pattern of createHealthRouter, using validate({ query: listOrdersQuerySchema }).
+Fill in both ORDERS MODULE blocks: make orderRouter required in AppDeps and wire it in container.ts.
+
+Use only what's already in shared/. If something's missing (e.g. a paginated response type), ask before adding it.
+
+Verify with typecheck, lint and format, then curl (use curl.exe, I'm on Windows): the default list, page 2, each filter, an invalid sort key, and ?page=abc → 400.
+
+When finished, give me a short explanation of each file: what it does and why it's in that layer. I need to explain this in an interview.
+
+- **AI Output 1** Asked me 2 different design decision it had to confirm with me before implementation.
+- 1. shared/ has PaginatedResponse<T> and OrderDto, but OrderDto requires `priorityScore`, and no calculatePriority exists yet. What should GET /api/orders return for each row?
+- 2. `class SqliteOrderRepository implements OrderRepository` won't compile unless all 4 methods exist (findMany, findById, create, updateStatus). This step only needs findMany. How should I handle the other three?
+
+- **My Response 1**
+- 1. Chose recommended option: Order, no score (Recommended)
+Return PaginatedResponse<Order> (OrderDto minus priorityScore) for now. Uses only existing shared types. Adding the score later only adds a field, so nothing breaks. The formula is its own decision with its own unit tests.
+  2. Stub, throw (Recommended)
+findMany gets a real implementation. findById, create and updateStatus throw Error('Not implemented') until POST/PATCH arrive. No routes call them, so nothing can reach the stubs, and no untested SQL ships.
+
+- **AI Output 2** AI implemented file for each layer of the system from the repository -> service ->controller -> router (full log in docs/ai-logs/05-get-api-endpoint.txt)
+
+- **What I changed / checked**
+- Handled issue with Express 5 regarding req.query and TypeScript strict handling, ensures all req.* commands are valid and do not return TypeError
+- Checked npm internal error, due to arborist bug triggered by workspace install, fixed by running plain npm install
+- Accepted AI's recommendation to handle 4xx status errors, making them a dedicated VALIDATION_ERROR instead of 500 (Internal Server Error)

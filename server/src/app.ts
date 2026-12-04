@@ -1,7 +1,7 @@
 // Builds the Express app without listening. server.ts owns the port and process lifecycle,
 // so tests can hand this app straight to Supertest with an in-memory database.
 import cors from 'cors';
-import express, { type Express } from 'express';
+import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { errorHandler } from './middleware/error-handler';
 import { notFound } from './middleware/not-found';
@@ -18,7 +18,8 @@ export interface AppDeps {
   corsOrigins: readonly string[];
   /** Throws when the database is unusable. */
   checkDatabase: () => void;
-  // ORDERS MODULE: add `orderRouter: Router;` here (import type { Router } from 'express').
+  /** Built in container.ts; app.ts only decides where it is mounted. */
+  orderRouter: Router;
 }
 
 export function createApp(deps: AppDeps): Express {
@@ -34,11 +35,8 @@ export function createApp(deps: AppDeps): Express {
   // Public: probes must work without a token, so this stays ahead of any auth middleware.
   app.use('/api/health', createHealthRouter({ checkDatabase: deps.checkDatabase }));
 
-  // ───────────────── ORDERS MODULE: mount your router here ─────────────────
-  // 1. Add `orderRouter: Router` to AppDeps above.
-  // 2. app.use('/api/orders', deps.orderRouter);
-  //    (the auth step will later insert `authenticate` before deps.orderRouter)
-  // ──────────────────────────────────────────────────────────────────────────
+  // The auth step will insert `authenticate` before deps.orderRouter.
+  app.use('/api/orders', deps.orderRouter);
 
   // Must stay last: notFound catches unmatched routes, errorHandler formats every error.
   app.use(notFound);

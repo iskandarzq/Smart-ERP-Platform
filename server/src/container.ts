@@ -9,6 +9,10 @@ import type { Express } from 'express';
 import { createApp } from './app';
 import type { Env } from './config/env';
 import { pingDatabase, type Db } from './db/connection';
+import { createOrderController } from './modules/orders/order.controller';
+import { createOrderRouter } from './modules/orders/order.routes';
+import { OrderService } from './modules/orders/order.service';
+import { SqliteOrderRepository } from './modules/orders/sqlite-order.repository';
 
 export interface ContainerDeps {
   env: Env;
@@ -20,18 +24,15 @@ export interface Container {
 }
 
 export function buildContainer({ env, db }: ContainerDeps): Container {
-  // ───────── ORDERS MODULE: wire repository → service → controller → router here ─────────
-  // const orderRepository = new SqliteOrderRepository(db);
-  // const orderService = ...(orderRepository);
-  // const orderController = ...(orderService);
-  // const orderRouter = ...(orderController);
-  // Then pass `orderRouter` to createApp below.
-  // ─────────────────────────────────────────────────────────────────────────────────────────
+  const orderRepository = new SqliteOrderRepository(db);
+  const orderService = new OrderService(orderRepository);
+  const orderController = createOrderController(orderService);
+  const orderRouter = createOrderRouter(orderController);
 
   const app = createApp({
     corsOrigins: env.corsOrigins,
     checkDatabase: () => pingDatabase(db),
-    // orderRouter,
+    orderRouter,
   });
 
   return { app };
