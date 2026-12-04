@@ -6,9 +6,10 @@ Stack: Vue.js for frontend, Pinia for state management, Backend API using Expres
 
 Layers: Frontend layer, Backend layer, Database Layer
 
-Working Rules: Only implement the step I ask for, TypeScript strict, adhere to clean coding practices (DRY, SOLID, etc), explain non-obvious decisions, recommend  improvements but do not implement them until allowed
+Working Rules: Only implement the step I ask for, TypeScript strict, adhere to clean coding practices (DRY, SOLID, etc), explain non-obvious decisions, recommend improvements but do not implement them until allowed
 
 ## Decisions
+
 - Monorepo with npm workspaces: shared/, server/, client/. Zod schemas, the OrderStatus
   values and DTO types are defined once in shared/ and imported by both client and server.
   shared/ exports its TypeScript source directly (no build step).
@@ -25,5 +26,6 @@ Working Rules: Only implement the step I ask for, TypeScript strict, adhere to c
   is `dueDate` (asc, default) or `createdAt` (desc). Priority sorting is a future improvement.
 
 ## Testing
+
 - Server: Jest + Supertest, against an in-memory SQLite database (never the real DB file).
 - Client (optional): Vitest + Vue Test Utils.

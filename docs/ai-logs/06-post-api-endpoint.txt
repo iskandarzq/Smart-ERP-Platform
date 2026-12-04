@@ -1,0 +1,553 @@
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> Implement POST /api/orders only (no PATCH, auth or priority score). Plan
+  first and wait for my approval, the same as before.
+
+  Extend the existing order module files from the GET step rather than creating
+  parallel ones, following docs/ARCHITECTURE_PLAN.md and the existing
+  patterns, bottom-up:
+
+  Repository: replace the create stub in SqliteOrderRepository with a real
+  implementation. Use a parameterized INSERT and return the saved order (via
+  RETURNING or a re-read, your choice, but explain why). Reuse toOrder for the
+  mapping. Leave the findById and updateStatus stubs alone unless create needs
+  one of them.
+  Service: add create. The server sets id, createdAt and the initial status
+  (pending). The client can't choose them, even if the body includes them.
+  Controller: add a handler typed with ValidatedHandler, reading
+  res.locals.validated.body, responding 201 with the saved order.
+  Router: router.post('/', validate({ body: <shared create schema> }), ...).
+
+  Use only what's already in shared/. If something's missing, ask before adding
+  it. If you'd add a Location header, list it as a decision for me.
+
+  Verify with typecheck, lint and format, then curl.exe (I'm on Windows, so put
+  the JSON bodies in temp files to avoid PowerShell quoting issues): a valid
+  order → 201 with the saved order; then GET shows total +1; quantity: -5 → 400
+  with path: "quantity"; a missing required field → 400; malformed JSON → 400;
+  a body with status: "completed" still saves as pending. Tell me if testing
+  adds rows to my dev DB and how to reseed.
+
+  When finished, give me a short explanation of each changed file: what it does
+  and why it's in that layer. I need to explain this in an interview.
+
+● I'll start by reading the existing order module, shared schemas and the plan
+  step.
+
+  Searched for 1 pattern, read 1 file, ran 4 shell commands · 1 failed (ctrl+o to expand)
+
+● createOrderSchema is strict, so a body containing status would be rejected
+  with a 400 rather than saved as pending. I'm checking the architecture plan
+  for the create step and the due-date rule next. · summary
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● I have the full picture. Two things in the request conflict with or go beyond
+  what's already in the repo, so I need your call before finalizing the plan.
+
+● Answered Claude's questions:
+  ⎿  · shared/src/order.schemas.ts defines createOrderSchema as z.strictObject,
+     with a comment saying unknown keys like `status` are rejected, not dropped.
+     So your test 'body with status: "completed" still saves as pending' would
+     actually return 400 (Unrecognized key: "status"). Which behaviour do you
+     want? → Keep strict (Recommended)
+     · CLAUDE.md says the service enforces 'due date not in the past' using a
+     `now` parameter. Your request doesn't mention it. Include it in this POST
+     step? → Include it (Recommended)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● SQLite 3.54 is bundled, so RETURNING is available. Writing the plan now.
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-0afc-implement
+     -post-sorted-peacock.md · /plan to edit
+     Plan: POST /api/orders
+
+     Context
+
+     GET /api/orders is done. Next is creating orders (contract in
+     docs/ARCHITECTURE_PLAN.md §3: POST /api/orders → 201 Order). Extend the
+     existing order module bottom-up. Not in scope: PATCH, auth, priority score,
+     tests.
+
+     Decisions confirmed with you:
+     - Body stays strict. No change to shared/. A body containing
+       status/id/createdAt returns 400, not 201. The service also copies only
+       the three allowed fields, as a second safeguard.
+     - Due date can't be in the past. The service checks this using now (per
+       CLAUDE.md). Today is allowed.
+
+     Everything else comes from shared/: createOrderSchema, CreateOrderInput and
+     toIsoDate. Nothing new gets added there.
+
+     Changes (bottom-up)
+
+     1. server/src/modules/orders/sqlite-order.repository.ts
+
+     - Replace the create() stub with async create(data: NewOrder, now: Date):
+       Promise<Order>:
+       - id = randomUUID() (node:crypto), timestamp = now.toISOString() used for
+         both created_at and updated_at.
+       - Status is bound explicitly as 'pending' rather than left to the column
+         DEFAULT, so the rule is visible in code. This matches the interface doc
+         ("sets status to pending").
+       - Parameterized SQL using named @ placeholders, like findMany and the
+         seed:
+         INSERT INTO orders (id, product_name, quantity, status, due_date,
+         created_at, updated_at) VALUES (@id, @productName, @quantity, @status,
+         @dueDate, @createdAt, @updatedAt) RETURNING ${ORDER_COLUMNS}
+       - .get() the row, then toOrder(row). Reuses ORDER_COLUMNS and toOrder.
+     - Why RETURNING rather than a re-read: it's one statement and one round
+       trip, and it's atomic, so nothing can write in between. The response is
+       the row exactly as SQLite stored it, not an object rebuilt in JS. It also
+       doesn't need findById, which stays a stub. SQLite has supported
+       RETURNING since 3.35, and better-sqlite3 13.2 bundles 3.54.1 (checked).
+     - The get() result is typed OrderRow | undefined. An INSERT…RETURNING that
+       succeeds always yields a row, so undefined would mean a broken invariant.
+       I'll throw a plain Error in that case (which becomes a 500), not use !.
+     - Leave findById and updateStatus alone. Only the stale comment changes:
+       "Not needed until POST/PATCH" becomes "until PATCH".
+
+     2. server/src/modules/orders/order.service.ts
+
+     - Add async create(input: CreateOrderInput, now: Date): Promise<Order>:
+       - Throw ValidationError([{ path: 'dueDate', message: 'Due date cannot be
+         in the past' }]) when input.dueDate < toIsoDate(now). Comparing the
+         strings works because zero-padded YYYY-MM-DD sorts in date order.
+         "Today" is the UTC date, the same convention as shared/iso-date.ts.
+       - Call this.orders.create({ productName, quantity, dueDate }, now). The
+         three fields are copied by name instead of passing input through, so
+         even if the schema were loosened later, extra fields couldn't reach
+         storage.
+     - Who sets what: the service owns the business checks and passes now. The
+       repository creates the id, status and timestamps. NewOrder (=
+       CreateOrderInput) has no status/id/timestamp fields, so the compiler
+       blocks callers from supplying them.
+
+     3. server/src/modules/orders/order.controller.ts
+
+     - export const createOrderSchemas = { body: createOrderSchema } satisfies
+       RequestSchemas; follows the same pattern as listOrdersSchemas.
+     - Add create: ValidatedHandler<typeof createOrderSchemas> to
+       OrderController.
+     - Handler: const { body } = res.locals.validated;
+       res.status(201).json(await service.create(body, new Date()));
+     - new Date() is created at the HTTP edge, so the service stays
+       deterministic and testable (CLAUDE.md: no Clock abstraction, now as a
+       parameter).
+
+     4. server/src/modules/orders/order.routes.ts
+
+     - router.post('/', validate(createOrderSchemas), controller.create);
+
+     No changes to container.ts, app.ts, shared/, or errors. express.json() is
+     already mounted, and malformed JSON already maps to 400 in
+     error-handler.ts.
+
+     Decision for you: Location header (not adding it)
+
+     REST convention for 201 is Location: /api/orders/<id>. I recommend leaving
+     it out for now: there's no GET /api/orders/:id, so the header would point
+     at a URL that returns 404. The client also gets the whole order in the
+     body, so it doesn't need to follow the header. Add it if and when a
+     single-order GET exists.
+
+     Verification
+
+     1. npm run typecheck, npm run lint, npm run format:check (all exit 0).
+     2. Start npm run dev -w server in the background on port 3000, after
+        checking nothing else is using the port.
+     3. JSON bodies go in files in the scratchpad dir. Send them with curl.exe
+        -s -i -X POST http://localhost:3000/api/orders -H "Content-Type:
+        application/json" --data-binary @<file>:
+     | Case           | Body
+              | Expected                                                |
+     |----------------|---------------------------------------------------------
+     ----------|---------------------------------------------------------|
+     | valid          | {"productName":"Test
+     Widget","quantity":50,"dueDate":"<today+7>"} | 201, status pending,
+     server-generated id and timestamps |
+     | GET total      | GET /api/orders?limit=1 before and after
+              | meta.total +1                                           |
+     | negative qty   | quantity -5
+              | 400, details path "quantity"                            |
+     | missing field  | no dueDate
+              | 400, path "dueDate"                                     |
+     | malformed JSON | {"productName": "x",
+              | 400 "Request body is not valid JSON"                    |
+     | extra status   | valid body + "status":"completed"
+              | 400 Unrecognized key (path ""), and total unchanged     |
+     | past date      | dueDate 2020-01-01
+              | 400, path "dueDate" "Due date cannot be in the past"    |
+
+     4. Stop the dev server.
+
+     Dev DB impact: the server writes to server/data/smart-erp.db, so the one
+     valid create adds 1 row (none of the failing cases insert anything). I
+     won't reseed automatically, because seeding deletes every order. To reset:
+     npm run db:seed -w server, which replaces all orders with the 10 demo
+     orders.
+
+     Deliverable after implementing
+
+     A short per-file explanation (what it does, why it's in that layer), plus
+     recommended next steps that I won't implement, e.g.:
+     - Map strict-object "unrecognized key" errors to the key name in path
+       (currently "").
+     - Supertest tests for POST.
+     - Location header once GET /:id exists.
+     - The seed comment about switching to OrderRepository.create no longer
+       applies, because seed needs custom statuses and timestamps.
+
+● Starting with the repository.
+
+  Read 4 files (ctrl+o to expand)
+
+● Update(server\src\modules\orders\sqlite-order.repository.ts)
+  ⎿  Added 2 lines, removed 1 line
+       1  // SQLite implementation of OrderRepository. The only file that
+           knows the orders table's column
+       2  // names; everything above it works with the camelCase Order ty
+          pe.
+       3 +import { randomUUID } from 'node:crypto';                      
+       4  import type { OrderSortField, OrderStatus } from '@smart-erp/sh
+          ared';
+       5  import type { Db } from '../../db/connection';
+       6  import type { Order } from './order';
+       6 -import type { OrderListOptions, OrderPage, OrderRepository } fr
+         -om './order.repository';                                       
+       7 +import type { NewOrder, OrderListOptions, OrderPage, OrderRepos
+         +itory } from './order.repository';                             
+       8 
+       9  /** One row of the orders table as better-sqlite3 returns it. *
+          /
+      10  interface OrderRow {
+
+● Update(server\src\modules\orders\sqlite-order.repository.ts)
+  ⎿  Added 29 lines, removed 5 lines
+      106      })();
+      107    }
+      108 
+      109 -  // Not needed until POST/PATCH. Plain Errors, so an accident
+          -al call surfaces as a 500.                                    
+      109 +  async create(data: NewOrder, now: Date): Promise<Order> {   
+      110 +    const timestamp = now.toISOString();                      
+      111 +    // Named parameters keep every value out of the SQL text. 
+          +Status is bound explicitly rather                             
+      112 +    // than left to the column DEFAULT, so "new orders start a
+          +s pending" is visible here.                                   
+      113 +    // RETURNING hands back the row exactly as stored, in the 
+          +same atomic statement, so no                                  
+      114 +    // second query (or findById) is needed and nothing can ch
+          +ange the row in between.                                      
+      115 +    const insertStatement = this.db.prepare<Order, OrderRow>( 
+      116 +      `INSERT INTO orders (${ORDER_COLUMNS})                  
+      117 +       VALUES (@id, @productName, @quantity, @status, @dueDate
+          +, @createdAt, @updatedAt)                                     
+      118 +       RETURNING ${ORDER_COLUMNS}`,                           
+      119 +    );                                                        
+      120 +                                                              
+      121 +    const row = insertStatement.get({                         
+      122 +      id: randomUUID(),                                       
+      123 +      productName: data.productName,                          
+      124 +      quantity: data.quantity,                                
+      125 +      status: 'pending',                                      
+      126 +      dueDate: data.dueDate,                                  
+      127 +      createdAt: timestamp,                                   
+      128 +      updatedAt: timestamp,                                   
+      129 +    });                                                       
+      130 +    // A successful INSERT ... RETURNING always yields one row
+          +; reaching this is a driver bug.                              
+      131 +    if (row === undefined) {                                  
+      132 +      throw new Error('INSERT ... RETURNING returned no row');
+      133 +    }                                                         
+      134 +    return toOrder(row);                                      
+      135 +  }                                                           
+      136 +                                                              
+      137 +  // Not needed until PATCH. Plain Errors, so an accidental ca
+          +ll surfaces as a 500.                                         
+      138    async findById(): Promise<Order | null> {
+      139      throw new Error('Not implemented: findById arrives with PA
+           TCH /api/orders/:id');
+      140    }
+      141 
+      114 -  async create(): Promise<Order> {                            
+      115 -    throw new Error('Not implemented: create arrives with POST
+          - /api/orders');                                               
+      116 -  }                                                           
+      117 -                                                              
+      142    async updateStatus(): Promise<Order | null> {
+      143      throw new Error('Not implemented: updateStatus arrives wit
+           h PATCH /api/orders/:id');
+      144    }
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 7 lines, removed 1 line
+       1  // Business layer for orders. Knows nothing about HTTP (no req/
+          res) or SQL: it receives an
+       2  // OrderRepository interface, so unit tests can pass a fake and
+           the storage can change freely.
+       3 -import type { ListOrdersQuery, PaginatedResponse } from '@smart
+         --erp/shared';                                                  
+       3 +import {                                                       
+       4 +  toIsoDate,                                                   
+       5 +  type CreateOrderInput,                                       
+       6 +  type ListOrdersQuery,                                        
+       7 +  type PaginatedResponse,                                      
+       8 +} from '@smart-erp/shared';                                    
+       9 +import { ValidationError } from '../../common/errors';         
+      10  import type { Order } from './order';
+      11  import type { OrderRepository } from './order.repository';
+      12 
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 19 lines
+      28      });
+      29      return { data: items, meta: { page, limit, total } };
+      30    }
+      31 +                                                               
+      32 +  /**                                                          
+      33 +   * Creates an order from client input. The client only suppli
+         +es product, quantity and due                                   
+      34 +   * date; the repository assigns id, `pending` status and time
+         +stamps from `now`.                                             
+      35 +   *                                                           
+      36 +   * "Not in the past" lives here rather than in the shared sch
+         +ema because it depends on the                                  
+      37 +   * current date. Today counts as valid. Plain string comparis
+         +on is safe because zero-padded                                 
+      38 +   * YYYY-MM-DD sorts in date order; "today" is the UTC date, a
+         +s everywhere else in the app.                                  
+      39 +   */                                                          
+      40 +  async create(input: CreateOrderInput, now: Date): Promise<Ord
+         +er> {                                                          
+      41 +    if (input.dueDate < toIsoDate(now)) {                      
+      42 +      throw new ValidationError([{ path: 'dueDate', message: 'D
+         +ue date cannot be in the past' }]);                            
+      43 +    }                                                          
+      44 +                                                               
+      45 +    // Copy the allowed fields by name instead of passing `inpu
+         +t` through, so nothing else                                    
+      46 +    // can reach storage even if the schema stops rejecting unk
+         +nown keys.                                                     
+      47 +    const { productName, quantity, dueDate } = input;          
+      48 +    return this.orders.create({ productName, quantity, dueDate 
+         +}, now);                                                       
+      49 +  }                                                            
+      50  }
+
+● Update(server\src\modules\orders\order.controller.ts)
+  ⎿  Added 11 lines, removed 3 lines
+       1  // HTTP layer for orders: turns validated request data into ser
+          vice calls and service results
+       2  // into responses. No business rules and no SQL; errors are thr
+          own and Express 5 forwards
+       3  // rejected promises to errorHandler, so handlers need no try/c
+          atch.
+       4 -import { listOrdersQuerySchema } from '@smart-erp/shared';     
+       4 +import { createOrderSchema, listOrdersQuerySchema } from '@smar
+         +t-erp/shared';                                                 
+       5  import type { RequestSchemas, ValidatedHandler } from '../../mi
+          ddleware/validate';
+       6  import type { OrderService } from './order.service';
+       7 
+       8  /**
+       9 - * Declared here because the handler's types derive from it; th
+         -e router passes the same const                                 
+      10 - * to validate(), so the runtime check and the compile-time typ
+         -e can't drift apart.                                           
+       9 + * Declared here because the handler's types derive from them; 
+         +the router passes the same                                     
+      10 + * consts to validate(), so the runtime check and the compile-t
+         +ime type can't drift apart.                                    
+      11   */
+      12  export const listOrdersSchemas = { query: listOrdersQuerySchema
+           } satisfies RequestSchemas;
+      13 +export const createOrderSchemas = { body: createOrderSchema } s
+         +atisfies RequestSchemas;                                       
+      14 
+      15  export interface OrderController {
+      16    list: ValidatedHandler<typeof listOrdersSchemas>;
+      17 +  create: ValidatedHandler<typeof createOrderSchemas>;         
+      18  }
+      19 
+      20  export function createOrderController(service: OrderService): O
+          rderController {
+     ...
+      23        const { query } = res.locals.validated;
+      24        res.json(await service.list(query));
+      25      },
+      26 +                                                               
+      27 +    // `now` is read here, at the HTTP edge, so the service sta
+         +ys deterministic in tests.                                     
+      28 +    create: async (_req, res) => {                             
+      29 +      const { body } = res.locals.validated;                   
+      30 +      res.status(201).json(await service.create(body, new Date(
+         +)));                                                           
+      31 +    },                                                         
+      32    };
+      33  }
+
+● Update(server\src\modules\orders\order.routes.ts)
+  ⎿  Added 2 lines, removed 1 line
+       1  import { Router } from 'express';
+       2  import { validate } from '../../middleware/validate';
+       3 -import { listOrdersSchemas, type OrderController } from './orde
+         -r.controller';                                                 
+       3 +import { createOrderSchemas, listOrdersSchemas, type OrderContr
+         +oller } from './order.controller';                             
+       4 
+       5  /** Maps paths and methods to validation + controller handlers.
+           Mounted at /api/orders. */
+       6  export function createOrderRouter(controller: OrderController):
+           Router {
+       7    const router = Router();
+       8 
+       9    router.get('/', validate(listOrdersSchemas), controller.list)
+          ;
+      10 +  router.post('/', validate(createOrderSchemas), controller.cre
+         +ate);                                                          
+      11 
+      12    return router;
+      13  }
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint are passing now. Prettier flags four Markdown files, so I'm
+  checking whether they were already failing before my change. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● My files pass Prettier. The 4 Markdown warnings were already there before this
+  change, and I left those files alone. Next I'll start the dev server and run
+  the curl checks.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+● Every case behaves as planned. Stopping the dev server.
+
+● Stop Task  ⎿  npm run dev -w server · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The npm wrapper stopped, but on Windows the child node process is still
+  listening on port 3000. I'll find it and check that it's the tsx dev server
+  before killing it.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● POST /api/orders is working: it returns 201 with the saved order. Typecheck
+  and lint pass, and all the curl checks gave the expected result. One check
+  differs from your request: a body with status: "completed" returns 400 instead
+  of saving as pending, because we kept the shared schema strict. Nothing is
+  committed yet.
+
+  Curl results
+
+  ┌───────────────────────┬─────────────────────────────────────────────────┐
+  │         Case          │                     Result                      │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ Valid order           │ 201: status: "pending", server-generated id,    │
+  │                       │ and createdAt = updatedAt                       │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ GET total             │ 10 → 11                                         │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ quantity: -5          │ 400, path "quantity": "Quantity must be greater │
+  │                       │  than 0"                                        │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ Missing dueDate       │ 400, path "dueDate"                             │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ Malformed JSON        │ 400: "Request body is not valid JSON"           │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ Body with status:     │ 400: Unrecognized key: "status"; total stayed   │
+  │ "completed"           │ 11                                              │
+  ├───────────────────────┼─────────────────────────────────────────────────┤
+  │ dueDate: 2020-01-01   │ 400, path "dueDate": "Due date cannot be in the │
+  │                       │  past"                                          │
+  └───────────────────────┴─────────────────────────────────────────────────┘
+
+  My changed files pass Prettier. format:check still fails on 4 Markdown files
+  (CLAUDE.md, README.md and two in docs/). They already failed before this
+  change, so I left them.
+
+  Dev DB: testing added one row ("Test Widget") to server/data/smart-erp.db.
+  None of the failing requests saved anything. To reset, run npm run db:seed -w
+  server; it deletes every order and inserts the 10 demo ones again. I didn't
+  run it for you, since it wipes the table.
+
+  After the server stopped, its node child process kept running on port 3000 (a
+  Windows quirk), so I killed it. The port is free now.
+
+  What each file does (for the interview)
+
+  sqlite-order.repository.ts
+  (server/src/modules/orders/sqlite-order.repository.ts) (database layer)
+  - create() writes one row with a parameterized INSERT … RETURNING. Values are
+    passed as @named parameters and never pasted into the SQL text, which
+    prevents SQL injection.
+  - It generates the UUID and sets both timestamps from the now it is given. It
+    sets status to 'pending' in the code rather than relying on the column
+    default, so the rule is visible where it happens.
+  - Why RETURNING instead of reading the row back: it's one atomic statement, so
+    nothing can change the row between the write and the read. The response is
+    the row exactly as SQLite stored it, and findById doesn't need to be
+    implemented yet.
+  - It reuses toOrder, which stays the only place where snake_case columns
+    become camelCase.
+  - Why this layer: it's the only file that knows SQL and column names.
+
+  order.service.ts (server/src/modules/orders/order.service.ts) (business layer)
+  - create(input, now) applies the rule "due date not in the past" (today is
+    allowed). That rule depends on the current date, so it can't live in the
+    shared Zod schema.
+  - It copies productName, quantity and dueDate by name instead of passing the
+    whole input along, as a second safeguard against extra fields reaching
+    storage.
+  - Why this layer: it holds the business rules and knows nothing about HTTP or
+    SQL. It depends only on the repository interface, so a fake can stand in for
+    it in unit tests.
+
+  order.controller.ts (server/src/modules/orders/order.controller.ts) (HTTP
+  layer)
+  - createOrderSchemas and the create handler (typed with ValidatedHandler)
+    follow the same pattern as list.
+  - The handler reads the already-validated body from res.locals.validated,
+    calls the service with new Date(), and responds 201.
+  - Why this layer: it translates between HTTP and the service. Reading the
+    clock here keeps the service deterministic, as CLAUDE.md asks.
+
+  order.routes.ts (server/src/modules/orders/order.routes.ts) (HTTP layer)
+  - POST / runs validate(createOrderSchemas) and then controller.create. It uses
+    the same schema object as the controller, so the runtime check and the
+    TypeScript type can't drift apart.
+
+  How "the client can't choose id, status or createdAt" is enforced, in three
+  layers:
+  1. The strict schema rejects those keys with a 400.
+  2. The service copies only the three allowed fields.
+  3. The repository's input type (NewOrder) has no such fields, so code that
+     tries to pass them won't compile.
+
+  Location header: your decision
+
+  I left it out. The usual value would be /api/orders/<id>, but there's no GET
+  /api/orders/:id yet, so that URL would return 404. The full order is already
+  in the response body. I suggest adding it once a single-order GET exists.
+
+  Recommended next (not implemented)
+
+  1. Supertest integration tests for POST, plus a service unit test with a fake
+     repository and a fixed now.
+  2. When a strict-schema error rejects an unknown key, the error's path is "".
+     Putting the key name there (e.g. "status") would make it easier for a form
+     to show the error next to the right field.
+  3. Update the comment in db/seed.ts that says the seed can switch to
+     OrderRepository.create. It can't, because the seed needs custom statuses
+     and timestamps.

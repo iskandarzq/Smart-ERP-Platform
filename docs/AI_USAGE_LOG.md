@@ -1,13 +1,14 @@
 # AI Usage Transparency
+
 - Architecture diagram (Drew it manually, AI pointed at improvements and errors)
 - Git commands (I manually input git commands, AI helps with errors)
-- Written documents (Design choices and reasoning are typed with hand, AI   helps with drafting, formatting and wording)
+- Written documents (Design choices and reasoning are typed with hand, AI helps with drafting, formatting and wording)
 - Planning (Used AI for folder structure and order of implementation)
 - Coding (Used AI to generate code, edit code by hand and chose optimal implementation options to best fit requirements)
 
-
 ### 1. Architecture review (Claude Code, plan mode)
-- **Asked:** read @docs/CLAUDE.md  and  @docs/BRIEF.md . Review my planned architecture @docs/Architecture.png   against the brief: point out any requirements I have missed, risks, or anything you would structure differently. Propose a professional structure for server/ and client/ to set up for proper implementation. Don't implement any code yet.
+
+- **Asked:** read @docs/CLAUDE.md and @docs/BRIEF.md . Review my planned architecture @docs/Architecture.png against the brief: point out any requirements I have missed, risks, or anything you would structure differently. Propose a professional structure for server/ and client/ to set up for proper implementation. Don't implement any code yet.
 
 - **AI Recommendation** Procured a plan to set up the project in a professional manner.
 
@@ -16,6 +17,7 @@
 - **Verified by** Read each suggestion each brief, checked .gitignore using git status
 
 ### 2. Root Tooling (Claude Code, manual mode)
+
 - **Asked:** Implement step 1 only (root tooling, workspaces, tsconfig base, fixed .gitignore, git init). Stop when done."
 
 - **AI Produced** Proceeded to implement step 1 of plan, mostly config files and json (full log can be seen in @ai-logs/01-architecture-review.txt)
@@ -23,7 +25,8 @@
 - **What I changed / checked** Checked the files it implemented, checked if bash commands it used was necessary or not
 
 ### 3. Shared Schemas and types (Claude Code, manual mode)
-- **Asked:** Continue with the second step of the @docs/ARCHITECTURE_PLAN.md  for shared schemas and types. Wait for me to approve design decisions."
+
+- **Asked:** Continue with the second step of the @docs/ARCHITECTURE_PLAN.md for shared schemas and types. Wait for me to approve design decisions."
 
 - **AI Output 1** Asked me different design decision it had to confirm with me before implementation.
 
@@ -32,8 +35,8 @@
   2. Go ahead with making the codes for each status lowercase.
   3. I believe it is sensible for this rule to be kept out of the schema, however, you do not need to implement the Clock from the plan, as i think passing now as a function parameter gives the same testability.
   4. I will go with Option A for now, Option B may be too messy currently.
-  8. Yup, please adhere to TypeScript source as of right now.
-  9. Yup, same with No. 8
+  5. Yup, please adhere to TypeScript source as of right now.
+  6. Yup, same with No. 8
 
   The rest is fine thank you
 
@@ -47,9 +50,9 @@
 - Ensured that the AI refers to TypeScript source.
 - Allowed AI to update CLAUDE.md and ARCHITECTURE_PLAN.md to reflect most recent changes.
 
-
 ### 4. Server Setup (Claude Code, plan + manual mode)
-- **Asked:** Ok you can now begin with step 3 of @docs/ARCHITECTURE_PLAN.md , server config, db, migrations and seeds, and the repo. Create a zod-validated env and env.example, better-sqllite3 connection, migration 001_init.sql (orders, indexes on status and due date), seed script with about 10 orders. Write only the OrderRepository interface and stop, I will manually write the GET route. Refer to the data model in @README.md  for the database.
+
+- **Asked:** Ok you can now begin with step 3 of @docs/ARCHITECTURE_PLAN.md , server config, db, migrations and seeds, and the repo. Create a zod-validated env and env.example, better-sqllite3 connection, migration 001_init.sql (orders, indexes on status and due date), seed script with about 10 orders. Write only the OrderRepository interface and stop, I will manually write the GET route. Refer to the data model in @README.md for the database.
 
 - **AI Output 1** Asked me different design decision it had to confirm with me before implementation.
 
@@ -68,9 +71,9 @@
 - The database follows the table model in README.md, constants 120 and 1000000 appear both in TS and SQL, so must be commented
 - Specified the AI to pass 'now' into repository, it wasnt doing it before, to better reflect "time-dependant" functions
 
-
 ### 5. App Skeleton (Claude Code, plan + manual mode)
-- **Asked:** Plan the app skeleton in step 5 of @docs/ARCHITECTURE_PLAN.md , without the order routes.  Include the following: common/errors.ts (AppError hierarchy: ValidationError, NotFoundError, InvalidStatusTransitionError), middleware/error-handler.ts (maps errors to the ApiErrorBody shape in shared/), middleware/not-found.ts, middleware/validate.ts (Express 5 makes query read-only, so pass parsed data via res.locals), app.ts with createApp(deps), server.ts (loadEnv -> openDatabase -> runMigrations -> listen, with graceful shutdown), containers.ts, helmet, CORS for the Vite dev URL (add CORS_ORIGIN to the env schema and .env.example), and GET /api/health. Add a dev script using tsx watch. Leave a clearly marked place in createApp and container.ts where I will mount my order router. Do not write the SQLite repository, service, controller, or order routes. List the design decisions that need my approval first.
+
+- **Asked:** Plan the app skeleton in step 5 of @docs/ARCHITECTURE_PLAN.md , without the order routes. Include the following: common/errors.ts (AppError hierarchy: ValidationError, NotFoundError, InvalidStatusTransitionError), middleware/error-handler.ts (maps errors to the ApiErrorBody shape in shared/), middleware/not-found.ts, middleware/validate.ts (Express 5 makes query read-only, so pass parsed data via res.locals), app.ts with createApp(deps), server.ts (loadEnv -> openDatabase -> runMigrations -> listen, with graceful shutdown), containers.ts, helmet, CORS for the Vite dev URL (add CORS_ORIGIN to the env schema and .env.example), and GET /api/health. Add a dev script using tsx watch. Leave a clearly marked place in createApp and container.ts where I will mount my order router. Do not write the SQLite repository, service, controller, or order routes. List the design decisions that need my approval first.
 
 - **AI Output 1** Asked me 4 different design decision it had to confirm with me before implementation.
 - 1. Express 5 makes req.query read-only. Where should validate() put the parsed data for your order controllers to read?
@@ -80,14 +83,14 @@
 
 - **My Response 1**
 - 1. Chose recommended option: (
-All in res.locals (Recommended)
-body, query and params all go to res.locals.validated. req.* stays raw. One place to read from, and a ValidatedHandler<typeof schemas> type gives the controller the parsed types.)
+     All in res.locals (Recommended)
+     body, query and params all go to res.locals.validated. req.* stays raw. One place to read from, and a ValidatedHandler<typeof schemas> type gives the controller the parsed types.)
   2. Chose recommended option: (Commented placeholder (Recommended)
-A clearly marked TODO block in both files. When you're ready you add a required `orderRouter: Router` to AppDeps, and the compiler then makes container.ts supply it. No dead code paths.)
+     A clearly marked TODO block in both files. When you're ready you add a required `orderRouter: Router` to AppDeps, and the compiler then makes container.ts supply it. No dead code paths.)
   3. Chose recommended option: (Process + DB ping (Recommended)
-Runs `SELECT 1` through an injected checkDatabase() function. Returns 200 { status: 'ok' }, or 503 if the database is unusable. It's public (no token), and the app still doesn't import SQLite directly.)
+     Runs `SELECT 1` through an injected checkDatabase() function. Returns 200 { status: 'ok' }, or 503 if the database is unusable. It's public (no token), and the app still doesn't import SQLite directly.)
   4. Chose recommended option: Reuse VALIDATION_ERROR (Recommended)
-Malformed JSON → 400 and too large → 413, both with code VALIDATION_ERROR and a clear message. No change to shared/.
+     Malformed JSON → 400 and too large → 413, both with code VALIDATION_ERROR and a clear message. No change to shared/.
 
 - **AI Output 2** AI created plan to add frontend skeleton, includes: error handling middleware, validation middleware, containers, CORS
 
@@ -96,8 +99,8 @@ Malformed JSON → 400 and too large → 413, both with code VALIDATION_ERROR an
 - Checked npm internal error, due to arborist bug triggered by workspace install, fixed by running plain npm install
 - Accepted AI's recommendation to handle 4xx status errors, making them a dedicated VALIDATION_ERROR instead of 500 (Internal Server Error)
 
+### 6. Implement GET api endpoint (Claude Code, plan + manual mode)
 
-### 5. App Skeleton (Claude Code, plan + manual mode)
 - **Asked:** Implement GET /api/orders only (no POST, PATCH or auth). Plan first and wait for my approval, the same as step 5.
 
 Build it bottom-up, following docs/ARCHITECTURE_PLAN.md and the existing patterns:
@@ -120,13 +123,43 @@ When finished, give me a short explanation of each file: what it does and why it
 
 - **My Response 1**
 - 1. Chose recommended option: Order, no score (Recommended)
-Return PaginatedResponse<Order> (OrderDto minus priorityScore) for now. Uses only existing shared types. Adding the score later only adds a field, so nothing breaks. The formula is its own decision with its own unit tests.
-  2. Stub, throw (Recommended)
-findMany gets a real implementation. findById, create and updateStatus throw Error('Not implemented') until POST/PATCH arrive. No routes call them, so nothing can reach the stubs, and no untested SQL ships.
+     Return PaginatedResponse<Order> (OrderDto minus priorityScore) for now. Uses only existing shared types. Adding the score later only adds a field, so nothing breaks. The formula is its own decision with its own unit tests.
+  2. Chose recommended option: Stub, throw (Recommended)
+     findMany gets a real implementation. findById, create and updateStatus throw Error('Not implemented') until POST/PATCH arrive. No routes call them, so nothing can reach the stubs, and no untested SQL ships.
 
 - **AI Output 2** AI implemented file for each layer of the system from the repository -> service ->controller -> router (full log in docs/ai-logs/05-get-api-endpoint.txt)
 
 - **What I changed / checked**
-- Handled issue with Express 5 regarding req.query and TypeScript strict handling, ensures all req.* commands are valid and do not return TypeError
-- Checked npm internal error, due to arborist bug triggered by workspace install, fixed by running plain npm install
-- Accepted AI's recommendation to handle 4xx status errors, making them a dedicated VALIDATION_ERROR instead of 500 (Internal Server Error)
+- Prevented AI from adding unnecessary improvements
+
+### 7. Implement POST api endpoint (Claude Code, plan + manual mode)
+
+- **Asked:** Implement POST /api/orders only (no PATCH, auth or priority score). Plan first and wait for my approval, the same as before.
+
+Extend the existing order module files from the GET step rather than creating parallel ones, following docs/ARCHITECTURE_PLAN.md and the existing patterns, bottom-up:
+
+Repository: replace the create stub in SqliteOrderRepository with a real implementation. Use a parameterized INSERT and return the saved order (via RETURNING or a re-read, your choice, but explain why). Reuse toOrder for the mapping. Leave the findById and updateStatus stubs alone unless create needs one of them.
+Service: add create. The server sets id, createdAt and the initial status (pending). The client can't choose them, even if the body includes them.
+Controller: add a handler typed with ValidatedHandler, reading res.locals.validated.body, responding 201 with the saved order.
+Router: router.post('/', validate({ body: <shared create schema> }), ...).
+
+Use only what's already in shared/. If something's missing, ask before adding it. If you'd add a Location header, list it as a decision for me.
+
+Verify with typecheck, lint and format, then curl.exe (I'm on Windows, so put the JSON bodies in temp files to avoid PowerShell quoting issues): a valid order → 201 with the saved order; then GET shows total +1; quantity: -5 → 400 with path: "quantity"; a missing required field → 400; malformed JSON → 400; a body with status: "completed" still saves as pending. Tell me if testing adds rows to my dev DB and how to reseed.
+
+When finished, give me a short explanation of each changed file: what it does and why it's in that layer. I need to explain this in an interview.
+
+- **AI Output 1** Asked me 2 different design decision it had to confirm with me before implementation.
+- 1. shared/src/order.schemas.ts defines createOrderSchema as z.strictObject, with a comment saying unknown keys like `status` are rejected, not dropped. So your test 'body with status: "completed" still saves as pending' would actually return 400 (Unrecognized key: "status"). Which behaviour do you want?
+- 2. CLAUDE.md says the service enforces 'due date not in the past' using a `now` parameter. Your request doesn't mention it. Include it in this POST step?
+
+- **My Response 1**
+- 1. Chose recommended option: Keep strict (Recommended)
+     No change to shared/. status/id/createdAt in the body → 400 VALIDATION_ERROR. I adjust that curl check to expect 400. The client finds out about its mistake instead of having fields silently ignored, and the service still picks only the allowed fields as a second safeguard.
+  2. Chose recommended option: Include it (Recommended)
+     OrderService.create(input, now) throws ValidationError (400, path "dueDate") when dueDate < today (UTC). Today is allowed. Controller passes new Date(). Adds one extra curl check.
+
+- **AI Output 2** AI implemented file for each layer of the system from the repository -> service ->controller -> router (full log in docs/ai-logs/05-get-api-endpoint.txt)
+
+- **What I changed / checked**
+- Prevented AI from adding unnecessary improvements
