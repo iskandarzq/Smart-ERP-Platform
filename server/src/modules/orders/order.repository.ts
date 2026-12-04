@@ -39,6 +39,18 @@ export interface OrderRepository {
   /** Generates a UUID, sets status to `pending` and both timestamps to `now`. */
   create(data: NewOrder, now: Date): Promise<Order>;
 
-  /** Sets `updated_at` to `now`. Resolves to null when no order has this id. */
-  updateStatus(id: string, status: OrderStatus, now: Date): Promise<Order | null>;
+  /**
+   * Conditional write (compare-and-set): sets `status`, and `updated_at` to `now`, only if the
+   * order's current status is one of `expectedStatuses`. The check and the write are one atomic
+   * step, so two concurrent requests can't both pass a check made against the same old status.
+   *
+   * Resolves to null when no order has this id OR its status isn't in `expectedStatuses`; the
+   * caller tells the two apart. Which statuses to expect is a business rule the caller decides.
+   */
+  updateStatus(
+    id: string,
+    status: OrderStatus,
+    expectedStatuses: readonly OrderStatus[],
+    now: Date,
+  ): Promise<Order | null>;
 }

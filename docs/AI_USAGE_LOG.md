@@ -127,7 +127,7 @@ When finished, give me a short explanation of each file: what it does and why it
   2. Chose recommended option: Stub, throw (Recommended)
      findMany gets a real implementation. findById, create and updateStatus throw Error('Not implemented') until POST/PATCH arrive. No routes call them, so nothing can reach the stubs, and no untested SQL ships.
 
-- **AI Output 2** AI implemented file for each layer of the system from the repository -> service ->controller -> router (full log in docs/ai-logs/05-get-api-endpoint.txt)
+- **AI Output 2** AI implemented files for each layer of the system from the repository -> service -> controller -> router (full log in docs/ai-logs/05-get-api-endpoint.txt)
 
 - **What I changed / checked**
 - Prevented AI from adding unnecessary improvements
@@ -159,7 +159,46 @@ When finished, give me a short explanation of each changed file: what it does an
   2. Chose recommended option: Include it (Recommended)
      OrderService.create(input, now) throws ValidationError (400, path "dueDate") when dueDate < today (UTC). Today is allowed. Controller passes new Date(). Adds one extra curl check.
 
-- **AI Output 2** AI implemented file for each layer of the system from the repository -> service ->controller -> router (full log in docs/ai-logs/05-get-api-endpoint.txt)
+- **AI Output 2** AI added layer that connects repo with frontend to allow for order creation (full log in docs/ai-logs/06-post-api-endpoint.txt)
 
 - **What I changed / checked**
 - Prevented AI from adding unnecessary improvements
+- Ensured AI to keep strict typing
+- Included the now parameter during implementation of POST api endpoint.
+
+### 8. Implement PATCH api endpoint (Claude Code, plan + manual mode)
+
+- **Asked:** Implement PATCH for order status only (no auth or priority score). Plan first and wait for my approval, the same as before.
+
+Follow the contract in docs/ARCHITECTURE_PLAN.md §3 for the exact path and body, and the transition rules in CLAUDE.md or the architecture plan. If the allowed transitions aren't written down anywhere, list them as a decision for me rather than inventing them.
+
+Extend the existing order module files bottom-up:
+
+Repository: replace the findById and updateStatus stubs. Parameterized SQL, reuse toOrder, set updated_at from the now passed in, and return null when the id doesn't exist.
+Service: add the status change. Unknown id → NotFoundError (404). Transition not allowed → InvalidStatusTransitionError (409). Otherwise update and return the order. Take now as a parameter, like create.
+Controller: a handler typed with ValidatedHandler that reads params and body from res.locals.validated, responding 200 with the updated order. new Date() is created here.
+Router: validate({ params, body }) using the shared schemas.
+
+Two things to address in the plan:
+
+Race condition: two requests could read the same status and both pass the check. Make the check-and-update atomic, for example a conditional UPDATE ... WHERE id = @id AND status = @expectedStatus or a transaction, and explain the choice.
+Same-status changes (pending → pending): 409 or a no-op 200? List it as a decision for me.
+
+Use only what's already in shared/. If something's missing, ask before adding it.
+
+Verify with typecheck, lint and format, then curl.exe with JSON in temp files: an allowed transition → 200 with the new status and a changed updatedAt; then GET shows the change; a disallowed transition → 409 INVALID_STATUS_TRANSITION; an unknown but well-formed id → 404; a malformed id → 400; an invalid status value → 400; an extra body key → 400. Tell me which seed rows you changed, and remind me to reseed.
+
+When finished, give me a short explanation of each changed file: what it does and why it's in that layer. I need to explain this in an interview.
+
+- **AI Output 1** Asked me a design decision it had to confirm with me before implementation.
+- 1. PATCH /api/orders/:id with the status the order already has (e.g. pending → pending): what should it return?
+
+- **My Response 1**
+- 1. Chose recommended option: 409 (Recommended)
+     No special case: pending → pending isn't in ORDER_STATUS_TRANSITIONS, so canTransitionStatus already rejects it and the response is 409 INVALID_STATUS_TRANSITION. The client only shows legal moves, so a same-status request means the UI is stale, e.g. another manager already moved the order. That manager gets told instead of a silent success.
+
+- **AI Output 2** AI implemented functional data flow to allow user to update order status (full log in docs/ai-logs/07-patch-api-endpoint.txt)
+
+- **What I changed / checked**
+- Prevented AI from adding unnecessary improvements
+- Finalized what should happen when a status is updated to the same status

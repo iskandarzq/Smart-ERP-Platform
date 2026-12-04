@@ -134,12 +134,41 @@ export class SqliteOrderRepository implements OrderRepository {
     return toOrder(row);
   }
 
-  // Not needed until PATCH. Plain Errors, so an accidental call surfaces as a 500.
-  async findById(): Promise<Order | null> {
-    throw new Error('Not implemented: findById arrives with PATCH /api/orders/:id');
+  async findById(id: string): Promise<Order | null> {
+    const selectStatement = this.db.prepare<{ id: string }, OrderRow>(
+      `SELECT ${ORDER_COLUMNS} FROM orders WHERE id = @id`,
+    );
+    const row = selectStatement.get({ id });
+    return row === undefined ? null : toOrder(row);
   }
 
-  async updateStatus(): Promise<Order | null> {
-    throw new Error('Not implemented: updateStatus arrives with PATCH /api/orders/:id');
+  async updateStatus(
+    id: string,
+    status: OrderStatus,
+    expectedStatuses: readonly OrderStatus[],
+    now: Date,
+  ): Promise<Order | null> {
+    // The status precondition sits in the WHERE clause, so SQLite checks it against the row as
+    // it is at write time: one atomic statement, with no gap between check and write for another
+    // request to slip into. json_each() unpacks the list from a single bound JSON parameter, so
+    // the SQL text is constant whatever the list's length and no value is ever interpolated.
+    const updateStatement = this.db.prepare<
+      { id: string; status: OrderStatus; expectedStatuses: string; updatedAt: string },
+      OrderRow
+    >(
+      `UPDATE orders
+       SET status = @status, updated_at = @updatedAt
+       WHERE id = @id AND status IN (SELECT value FROM json_each(@expectedStatuses))
+       RETURNING ${ORDER_COLUMNS}`,
+    );
+
+    const row = updateStatement.get({
+      id,
+      status,
+      expectedStatuses: JSON.stringify(expectedStatuses),
+      updatedAt: now.toISOString(),
+    });
+    // No row: the id doesn't exist or the status precondition failed. The caller decides which.
+    return row === undefined ? null : toOrder(row);
   }
 }
