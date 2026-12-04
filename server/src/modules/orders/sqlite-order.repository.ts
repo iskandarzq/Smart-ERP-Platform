@@ -1,9 +1,10 @@
 // SQLite implementation of OrderRepository. The only file that knows the orders table's column
 // names; everything above it works with the camelCase Order type.
+import { randomUUID } from 'node:crypto';
 import type { OrderSortField, OrderStatus } from '@smart-erp/shared';
 import type { Db } from '../../db/connection';
 import type { Order } from './order';
-import type { OrderListOptions, OrderPage, OrderRepository } from './order.repository';
+import type { NewOrder, OrderListOptions, OrderPage, OrderRepository } from './order.repository';
 
 /** One row of the orders table as better-sqlite3 returns it. */
 interface OrderRow {
@@ -105,13 +106,37 @@ export class SqliteOrderRepository implements OrderRepository {
     })();
   }
 
-  // Not needed until POST/PATCH. Plain Errors, so an accidental call surfaces as a 500.
-  async findById(): Promise<Order | null> {
-    throw new Error('Not implemented: findById arrives with PATCH /api/orders/:id');
+  async create(data: NewOrder, now: Date): Promise<Order> {
+    const timestamp = now.toISOString();
+    // Named parameters keep every value out of the SQL text. Status is bound explicitly rather
+    // than left to the column DEFAULT, so "new orders start as pending" is visible here.
+    // RETURNING hands back the row exactly as stored, in the same atomic statement, so no
+    // second query (or findById) is needed and nothing can change the row in between.
+    const insertStatement = this.db.prepare<Order, OrderRow>(
+      `INSERT INTO orders (${ORDER_COLUMNS})
+       VALUES (@id, @productName, @quantity, @status, @dueDate, @createdAt, @updatedAt)
+       RETURNING ${ORDER_COLUMNS}`,
+    );
+
+    const row = insertStatement.get({
+      id: randomUUID(),
+      productName: data.productName,
+      quantity: data.quantity,
+      status: 'pending',
+      dueDate: data.dueDate,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+    // A successful INSERT ... RETURNING always yields one row; reaching this is a driver bug.
+    if (row === undefined) {
+      throw new Error('INSERT ... RETURNING returned no row');
+    }
+    return toOrder(row);
   }
 
-  async create(): Promise<Order> {
-    throw new Error('Not implemented: create arrives with POST /api/orders');
+  // Not needed until PATCH. Plain Errors, so an accidental call surfaces as a 500.
+  async findById(): Promise<Order | null> {
+    throw new Error('Not implemented: findById arrives with PATCH /api/orders/:id');
   }
 
   async updateStatus(): Promise<Order | null> {
