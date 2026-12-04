@@ -1,0 +1,635 @@
+> <ide_opened_file>The user opened the file d:\projects\Smart-ERP\README.md in
+  the IDE. This may or may not be related to the current
+  task.</ide_opened_file>
+
+> Ok you can now begin with step 3 of @docs/ARCHITECTURE_PLAN.md , server
+  config, db, migrations and seeds, and the repo. Create a zod-validated env
+  and env.example, better-sqllite3 connection, migration 001_init.sql (orders,
+  indexes on status and due date), seed script with about 10 orders. Write only
+  the OrderRepository interface and stop, I will manually write the GET route.
+  Refer to the data model in @README.md  for the database.
+  ⎿  Read docs\ARCHITECTURE_PLAN.md (185 lines)
+  ⎿  Read README.md (34 lines)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● I have what I need from the repo. A few design choices will shape the
+  interface you'll build your GET route on, so I'll ask before writing the plan.
+
+● Answered Claude's questions:
+  ⎿  · Should the OrderRepository interface methods return Promises, or plain
+     values? (better-sqlite3 is synchronous; your GET route will call this
+     interface.) → I choose Async so the first option, and use Express 5.
+     · What should `npm run db:seed` do when the orders table already has rows?
+     → Reset and reseed, use due dates relative to the current date for more
+     realistic testing, seeding only happens when running npm run db:seed
+     · Which env vars should the Zod-validated config cover in this step? → Only
+     what's used now, and make sure DB file under server/data
+     · Should the orders table repeat the validation rules as SQLite CHECK
+     constraints? → Yes, mirror the rules, and comment pointing to the shared
+     constants.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  Error: The user doesn't want to proceed with this tool use. The tool use
+     was rejected (eg. if it was a file edit, the new_string was NOT written to
+     the file). The user provided the following reason for the rejection:  Yes,
+     and I will manually approve.
+
+     also, pass "now" into the repository
+     create(data: NewOrder, now: Date): Promise<Order>;
+     updateStatus(id: string, status: OrderStatus, now: Date): Promise<Order |
+     null>;
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to:
+     C:\Users\User\.claude\plans\ok-you-can-now-enchanted-cookie.md · /plan to
+     edit
+     Step 3: server config, DB, migrations, seed, OrderRepository interface
+
+     Context
+
+     Step 3 of docs/ARCHITECTURE_PLAN.md. Gives the server a validated config, a
+     SQLite connection,
+     a versioned schema, demo data, and the OrderRepository contract. The user
+     will write the GET
+     route (and its SQLite repository implementation) themselves, so this step
+     stops at the interface.
+     The data model follows the table in README.md.
+
+     Confirmed with the user:
+     - Repository methods are async (Promise-returning) so a Postgres or remote
+       implementation needs no caller changes.
+     - Express 5.
+     - npm run db:seed resets and reseeds ~10 orders with due dates relative to
+       today. Seeding only happens through that script, never on server start.
+     - Env covers only what's used now: NODE_ENV, PORT, DB_PATH. The DB file
+       lives under server/data/.
+     - Orders table mirrors the Zod rules as CHECK constraints, with comments
+       pointing to the shared constants.
+
+     Out of scope: SqliteOrderRepository, mapper, service, routes, app/server
+     entry, auth, users table (it arrives in a 002_users.sql migration in Step
+     5), Jest.
+
+     Files
+
+     Package setup
+
+     - server/package.json
+       - deps: @smart-erp/shared (*), better-sqlite3@^13.2.0, express@^5.3.0,
+         zod@^4.6.7
+       - devDeps: @types/better-sqlite3, @types/express@^5, @types/node@^24
+         (matches the Node 24 runtime), tsx@^4.23
+       - No "type": "module": tsx runs it as CommonJS, so __dirname works and
+         Jest (Step 4) needs no ESM setup.
+       - scripts: typecheck (tsc -p tsconfig.json), db:migrate, db:seed (both
+         tsx --env-file-if-exists=.env src/scripts/<x>.ts; fallback node
+         --env-file-if-exists=.env --import tsx … if tsx doesn't forward the
+         flag). Node's built-in env-file loading, so no dotenv.
+     - server/tsconfig.json: module: Preserve (implies Bundler resolution,
+       needed to import shared/ source), lib: [ES2022], types: [node], noEmit.
+     - server/.env.example: the three vars with comments.
+
+     Config
+
+     - server/src/config/env.ts
+       - Zod schema: NODE_ENV enum (default development), PORT coerced int
+         1–65535 (default 3000), DB_PATH (default data/smart-erp.db).
+       - loadEnv(source = process.env) returns { nodeEnv, port, dbPath }. Pure
+         apart from its argument, so tests can pass a plain object.
+       - Relative DB_PATH is resolved against the server package root (from
+         __dirname), not the cwd, so the file always lands in server/data/
+         whether run from the repo root or server/. :memory: passes through
+         unchanged.
+       - Invalid env throws one error listing every problem (z.prettifyError):
+         fail fast at startup.
+
+     Database
+
+     - server/src/db/connection.ts: openDatabase(filename) creates the parent
+       directory if needed, opens better-sqlite3, sets foreign_keys = ON and
+       journal_mode = WAL (file DBs only; WAL lets reads run during writes).
+       .gitignore already covers *.db, -wal, -shm.
+     - server/src/db/migrate.ts: runMigrations(db) creates
+       schema_migrations(name, applied_at), reads migrations/*.sql sorted by
+       name, applies each unapplied file inside a transaction and records it.
+       Same function used by the CLI, by the user's server startup, and by tests
+       against :memory:.
+     - server/src/db/migrations/001_init.sql: orders as a STRICT table:
+       - id TEXT PRIMARY KEY, product_name, quantity INTEGER, status TEXT
+         DEFAULT 'pending', due_date TEXT, created_at TEXT, updated_at TEXT, all
+         NOT NULL
+       - CHECKs, each commented with the shared constant it mirrors:
+         length(product_name) BETWEEN 1 AND 120 (PRODUCT_NAME_MAX_LENGTH),
+         quantity BETWEEN 1 AND 1000000 (QUANTITY_MAX), status IN (…)
+         (ORDER_STATUSES), date(due_date) IS due_date (rejects garbage and
+         normalised dates like 2026-02-30; IS because a NULL CHECK result would
+         otherwise pass)
+       - Indexes: (status, due_date) serves "filter by status, sorted by due
+         date" and status-only filters; (due_date) serves the unfiltered default
+         sort. List queries add id as a tie-breaker so pagination is stable.
+     - server/src/db/seed.ts (library, no side effects on import):
+       - buildSeedOrders(now: Date): ~10 orders, mixed statuses and quantities,
+         due dates as day offsets from today (a couple overdue
+         in-progress/completed, several in the next few days, some weeks out),
+         created_at/updated_at a few days before now. Deterministic for a given
+         now, so tests can reuse it.
+       - seedOrders(db, now): DELETE FROM orders + inserts in one transaction.
+         Uses SQL directly because the SQLite repository is the user's to write;
+         it can switch to repository.create later.
+
+     Entry scripts (side effects live only here)
+
+     - server/src/scripts/migrate.ts: loadEnv → openDatabase → runMigrations →
+       close.
+     - server/src/scripts/seed.ts: loadEnv → openDatabase → runMigrations →
+       seedOrders(db, new Date()) → print count → close.
+
+     Orders module
+
+     - server/src/modules/orders/order.ts: domain type Order = Omit<OrderDto,
+       'priorityScore'> (the score is computed, never stored).
+     - server/src/modules/orders/order.repository.ts: interface only.
+     interface OrderListOptions { status?: OrderStatus; sort: OrderSortField;
+     limit: number; offset: number }
+     interface OrderPage { items: Order[]; total: number }
+     type NewOrder = CreateOrderInput;            // productName, quantity,
+     dueDate
+     interface OrderRepository {
+       findMany(options: OrderListOptions): Promise<OrderPage>;
+       findById(id: string): Promise<Order | null>;
+       create(data: NewOrder, now: Date): Promise<Order>;     // repo generates
+     UUID, status 'pending'; created_at = updated_at = now
+       updateStatus(id: string, status: OrderStatus, now: Date): Promise<Order |
+     null>; // updated_at = now; null = not found
+     }
+       now is passed in (same convention as calculatePriority(order, now)), so
+       timestamps are deterministic in tests and the repository never reads the
+       clock itself.
+       limit/offset (storage terms) rather than page: the service converts.
+       Transition checks stay in the service (Step 4).
+
+     Shared addition
+
+     - shared/src/iso-date.ts: toIsoDate(date) (UTC YYYY-MM-DD) and
+       addDays(isoDate, n). Used by the seed now, and later by the past-date
+       check, priority score and the client's date-picker min. Exported from
+       shared/src/index.ts. Assumption to document: "today" is the UTC date.
+
+     Docs
+
+     - docs/ARCHITECTURE_PLAN.md: update the server tree (scripts/, order.ts,
+       seed split) and §3.7 (README says the repository generates the UUID; plan
+       said the service).
+
+     Verification
+
+     1. npm install (better-sqlite3 prebuilt binary for Node 24 / Windows).
+     2. npm run typecheck, npm run lint, npx prettier --check server shared all
+        clean.
+     3. npm run db:seed -w server twice: DB created at server/data/smart-erp.db,
+        count stays 10 (reset works), schema_migrations has one row.
+     4. Scratch script against :memory:: runMigrations + seedOrders succeed;
+        inserting quantity 0, status done, due date 2026-02-30, 121-char name
+        each fail with a CHECK error; EXPLAIN QUERY PLAN for WHERE status=?
+        ORDER BY due_date uses the composite index.
+     5. loadEnv({ PORT: 'abc' }) throws; loadEnv({}) gives defaults with an
+        absolute server/data/... path.
+
+● Plan approved, so I'll start with the dependencies.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● npm errors when installing a workspace package by name. I'll write the
+  dependencies into server/package.json by hand and run a plain npm install.
+
+  Read 2 files (ctrl+o to expand)
+
+● Write(server\package.json)
+  ⎿  Added 18 lines, removed 1 line
+       2    "name": "@smart-erp/server",
+       3    "version": "0.1.0",
+       4    "private": true,
+       5 -  "description": "Express REST API for production orders"      
+       5 +  "description": "Express REST API for production orders",     
+       6 +  "scripts": {                                                 
+       7 +    "typecheck": "tsc -p tsconfig.json",                       
+       8 +    "db:migrate": "tsx --env-file-if-exists=.env src/scripts/mi
+         +grate.ts",                                                     
+       9 +    "db:seed": "tsx --env-file-if-exists=.env src/scripts/seed.
+         +ts"                                                            
+      10 +  },                                                           
+      11 +  "dependencies": {                                            
+      12 +    "@smart-erp/shared": "*",                                  
+      13 +    "better-sqlite3": "^13.2.0",                               
+      14 +    "express": "^5.3.0",                                       
+      15 +    "zod": "^4.6.7"                                            
+      16 +  },                                                           
+      17 +  "devDependencies": {                                         
+      18 +    "@types/better-sqlite3": "^9.6.0",                         
+      19 +    "@types/express": "^5.0.6",                                
+      20 +    "@types/node": "^24.19.4",                                 
+      21 +    "tsx": "^4.23.15"                                          
+      22 +  }                                                            
+      23  }
+● Write(server\tsconfig.json)
+  ⎿  Added 7 lines
+       1  {
+       2    "extends": "../tsconfig.base.json",
+       3 +  "compilerOptions": {                                         
+       4 +    "module": "Preserve",                                      
+       5 +    "moduleResolution": "Bundler",                             
+       6 +    "lib": ["ES2022"],                                         
+       7 +    "types": ["node"],                                         
+       8 +    "noEmit": true                                             
+       9 +  },                                                           
+      10    "include": ["src"]
+      11  }
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● better-sqlite3 loaded fine and bundles SQLite 3.54, which supports STRICT
+  tables. Next I'll write the shared date helpers, the config and the database
+  layer.
+
+● Write(shared\src\iso-date.ts)
+  ⎿  Wrote 14 lines to shared\src\iso-date.ts
+      1 // Date-only helpers for `YYYY-MM-DD` strings. Due dates carry no
+         time or timezone, and
+      2 // "today" across the app is the UTC calendar date, so client and
+         server always agree.
+      3
+      4 const MS_PER_DAY = 86_400_000;
+      5
+      6 /** The UTC calendar date of `date`, as `YYYY-MM-DD`. */
+      7 export function toIsoDate(date: Date): string {
+      8   return date.toISOString().slice(0, 10);
+     … +6 lines (ctrl+o to expand)
+
+● Update(shared\src\index.ts)
+  ⎿  Added 1 line
+      2  export * from './order.schemas';
+      3  export * from './auth.schemas';
+      4  export * from './dto';
+      5 +export * from './iso-date';                                     
+
+● Write(server\.env.example)
+  ⎿  Wrote 10 lines to server\.env.example
+       1 # Copy to server/.env and adjust. Every value here is also the d
+         efault, so .env is optional.
+       2
+       3 # development | test | production
+       4 NODE_ENV=development
+       5
+       6 # Port the API listens on
+       7 PORT=3000
+       8
+       9 # SQLite database file. Relative paths resolve from the server/
+     … +2 lines (ctrl+o to expand)
+
+● Write(server\src\db\connection.ts)
+  ⎿  Wrote 23 lines to server\src\db\connection.ts
+       1 import fs from 'node:fs';
+       2 import path from 'node:path';
+       3 import Database from 'better-sqlite3';
+       4
+       5 export type Db = Database.Database;
+       6
+       7 /** better-sqlite3's special filename for a throwaway database (
+         used by tests). */
+       8 export const IN_MEMORY_DB_PATH = ':memory:';
+       9
+     … +14 lines (ctrl+o to expand)
+
+● Write(server\src\config\env.ts)
+  ⎿  Wrote 39 lines to server\src\config\env.ts
+       1 import path from 'node:path';
+       2 import { z } from 'zod';
+       3 import { IN_MEMORY_DB_PATH } from '../db/connection';
+       4
+       5 /** The server/ package root, so a relative DB_PATH never depend
+         s on the current directory. */
+       6 const SERVER_ROOT = path.resolve(__dirname, '..', '..');
+       7
+       8 const envSchema = z.object({
+       9   NODE_ENV: z.enum(['development', 'test', 'production']).defaul
+     … +31 lines (ctrl+o to expand)
+
+● Write(server\src\db\migrate.ts)
+  ⎿  Wrote 43 lines to server\src\db\migrate.ts
+       1 import fs from 'node:fs';
+       2 import path from 'node:path';
+       3 import type { Db } from './connection';
+       4
+       5 const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
+       6
+       7 /**
+       8  * Applies every `.sql` file in `migrationsDir` that hasn't run
+         yet, in filename order
+       9  * (hence the zero-padded `001_` prefixes). Each file runs in it
+     … +35 lines (~1 KB) (ctrl+o to expand)
+
+● Write(server\src\db\migrations\001_init.sql)
+  ⎿  Wrote 37 lines to server\src\db\migrations\001_init.sql
+      1 -- Orders table, following the data model in README.md.
+      2 --
+      3 -- The CHECK constraints mirror the Zod rules in shared/src/order
+        .schemas.ts and
+      4 -- shared/src/order-status.ts. They are a last line of defence fo
+        r writes that skip the API
+      5 -- (seeds, manual SQL). SQL can't import TypeScript constants, so
+         keep both sides in sync by hand.
+      6 -- STRICT makes SQLite enforce the declared column types instead
+        of silently coercing them.
+     … +31 lines (ctrl+o to expand)
+
+● Now the orders module types, the seed library and the two entry scripts.
+
+● Write(server\src\modules\orders\order.ts)
+  ⎿  Wrote 7 lines to server\src\modules\orders\order.ts
+      1 import type { OrderDto } from '@smart-erp/shared';
+      2
+      3 /**
+      4  * A stored order: the API shape without `priorityScore`, which d
+        epends on today's date
+      5  * and is therefore computed on read, never stored.
+      6  */
+      7 export type Order = Omit<OrderDto, 'priorityScore'>;
+
+● Write(server\src\modules\orders\order.repository.ts)
+  ⎿  Wrote 44 lines to server\src\modules\orders\order.repository.ts
+       1 import type { CreateOrderInput, OrderSortField, OrderStatus } fr
+         om '@smart-erp/shared';
+       2 import type { Order } from './order';
+       3
+       4 /**
+       5  * Storage-level list options. Uses limit/offset rather than pag
+         e numbers; the service
+       6  * converts `page` to `offset`, so paging style stays an API con
+         cern.
+       7  */
+     … +37 lines (ctrl+o to expand)
+
+● Write(server\src\db\seed.ts)
+  ⎿  Wrote 73 lines to server\src\db\seed.ts
+       1 import { randomUUID } from 'node:crypto';
+       2 import { addDays, toIsoDate, type OrderStatus } from '@smart-erp
+         /shared';
+       3 import type { Order } from '../modules/orders/order';
+       4 import type { Db } from './connection';
+       5
+       6 const MS_PER_DAY = 86_400_000;
+       7
+       8 /** Days are offsets from `now`, so the demo data never goes sta
+         le. */
+     … +65 lines (ctrl+o to expand)
+
+● Write(server\src\scripts\migrate.ts)
+  ⎿  Wrote 17 lines to server\src\scripts\migrate.ts
+       1 // CLI: npm run db:migrate -w server
+       2 import { loadEnv } from '../config/env';
+       3 import { openDatabase } from '../db/connection';
+       4 import { runMigrations } from '../db/migrate';
+       5
+       6 const env = loadEnv();
+       7 const db = openDatabase(env.dbPath);
+       8 try {
+       9   const applied = runMigrations(db);
+      10   console.log(
+     … +7 lines (ctrl+o to expand)
+
+● Write(server\src\scripts\seed.ts)
+  ⎿  Wrote 16 lines to server\src\scripts\seed.ts
+       1 // CLI: npm run db:seed -w server
+       2 // Resets all orders to the demo set. Seeding only ever happens
+         through this script.
+       3 import { loadEnv } from '../config/env';
+       4 import { openDatabase } from '../db/connection';
+       5 import { runMigrations } from '../db/migrate';
+       6 import { seedOrders } from '../db/seed';
+       7
+       8 const env = loadEnv();
+       9 const db = openDatabase(env.dbPath);
+     … +7 lines (ctrl+o to expand)
+
+● Prettier would split the seed table into ten multi-line objects, so I'll mark
+  it prettier-ignore to keep it readable as a table. Then I'll typecheck, lint
+  and format-check.
+
+● Update(server\src\db\seed.ts)
+  ⎿  Added 2 lines, removed 1 line
+      19 
+      20  // A spread of statuses, quantities and due dates: overdue work
+          , orders due today and this
+      21  // week, and some weeks out, so filtering, sorting and the prio
+          rity score all have something
+      22 -// to show.                                                    
+      22 +// to show. Kept one order per line so the set reads as a table
+         +.                                                              
+      23 +// prettier-ignore                                             
+      24  const SEED_ORDERS: readonly SeedOrderSpec[] = [
+      25    { productName: 'Steel Bracket A-12', quantity: 500, status: '
+          completed', dueInDays: -5, createdDaysAgo: 20, updatedDaysAgo:
+          6 },
+      26    { productName: 'Rubber Gasket Set', quantity: 1200, status: '
+          completed', dueInDays: -2, createdDaysAgo: 14, updatedDaysAgo:
+          3 },
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All three are clean. Next I'll run the seed twice to confirm the reset works,
+  and check where the database file lands.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Seeding checks out: a second run still leaves 10 orders, and the .env warning
+  is just Node noting the optional file is missing. Next I'm testing the CHECK
+  constraints, index use and loadEnv against an in-memory database. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● One failure: loadEnv({}) didn't match the expected defaults. I'll print the
+  actual result.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The values are correct, so the failure is probably in my test. I'll print the
+  same call from the scratch script to confirm.
+  Ran 1 shell command (ctrl+o to expand)
+
+● My regex got mangled by shell escaping; the printed path is correct. I'll
+  confirm with a plain string comparison that involves no escaping.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The path resolves to server/data from both the repo root and server/, so every
+  check passes. Last, I'll update the plan's server tree and §3.7 to match what
+  was built.
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 1 line
+      35  4. **Priority score must be computed, not stored.** It depends
+          on *days until the due date*, so a stored value goes stale ever
+          y day. Make it a **pure function** `calculatePriority(order, no
+          w)`, with `now` passed as a parameter (no Clock abstraction), s
+          o it's deterministic in tests. Trade-off to document: sorting b
+          y priority across pages would need the formula in SQL (`juliand
+          ay`). Decided: compute it in the service per row and don't offe
+          r `sort=priority` for now. Call it a rule-based heuristic in th
+          e docs rather than overselling it as "AI".
+      36  5. **Depend on interfaces.** Define an `OrderRepository` interf
+          ace with a `SqliteOrderRepository` implementation, and wire eve
+          rything in one **composition root** (manual DI, no container li
+          brary). This lets you swap SQLite for Postgres and pass a fake
+          in tests (DIP).
+      37  6. **App factory.** `createApp(deps)` builds the Express app wi
+          thout listening, and `server.ts` handles listening and graceful
+           shutdown. Supertest can then hit the app with an in-memory `:m
+          emory:` DB.
+      38 -7. **IDs.** Prefer UUIDs (`crypto.randomUUID()`) over autoincre
+         -ment integers. Services can generate them without coordinating 
+         -with the DB, which suits the microservices story. Display a sho
+         -rt form in the UI.                                             
+      38 +7. **IDs.** Prefer UUIDs (`crypto.randomUUID()`) over autoincre
+         +ment integers. The repository generates them (see the README da
+         +ta model); because they need no coordination with the DB, they 
+         +suit the microservices story. Display a short form in the UI.  
+      39  8. **Dates.** Store due dates as ISO `YYYY-MM-DD` TEXT and vali
+          date them as real calendar dates. Document the assumption that
+          a due date can't be in the past at creation, plus the timezone
+          handling (date-only, no time).
+      40  9. **Concurrency.** Two managers can toggle the same order at o
+          nce. Recommend an `updated_at`/version check that returns 409 o
+          n conflict. List it as an improvement; don't implement it yet.
+      41  10. **Config and security.** Validate env vars with Zod at star
+          tup (`JWT_SECRET`, `PORT`, `DB_PATH`, `CORS_ORIGIN`) and ship a
+           `.env.example`. Add helmet, a CORS allow-list, and rate limiti
+          ng on `/api/auth/login`. "HTTPS" in the diagram really means TL
+          S at the hosting layer, and local development runs on HTTP.
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 7 lines, removed 3 lines
+      84  │  │  ├─ container.ts        # composition root: db → repositor
+          ies → services → controllers
+      85  │  │  ├─ config/env.ts       # Zod-validated env
+      86  │  │  ├─ db/
+      87 -│  │  │  ├─ connection.ts                                      
+      87 +│  │  │  ├─ connection.ts             # openDatabase(): pragmas
+         +, WAL for file DBs                                             
+      88 +│  │  │  ├─ migrate.ts                # runMigrations(db): appl
+         +ies pending .sql files                                         
+      89 +│  │  │  ├─ migrations/001_init.sql   # orders + indexes (users
+         + table arrives in 002 with auth)                               
+      90 +│  │  │  └─ seed.ts                   # buildSeedOrders(now), s
+         +eedOrders(db, now)                                             
+      91 +│  │  ├─ scripts/                     # CLI entry points (npm r
+         +un db:migrate / db:seed)                                       
+      92  │  │  │  ├─ migrate.ts
+      89 -│  │  │  ├─ migrations/001_init.sql   # orders, users, indexes 
+      90 -│  │  │  └─ seed.ts                   # demo orders + manager u
+         -ser                                                            
+      93 +│  │  │  └─ seed.ts                                            
+      94  │  │  ├─ modules/
+      95  │  │  │  ├─ orders/
+      96 +│  │  │  │  ├─ order.ts                     # domain type: Orde
+         +rDto minus priorityScore                                       
+      97  │  │  │  │  ├─ order.routes.ts
+      98  │  │  │  │  ├─ order.controller.ts
+      99  │  │  │  │  ├─ order.service.ts
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 1 line
+      101  │  │  │  │  ├─ sqlite-order.repository.ts
+      102  │  │  │  │  ├─ order.mapper.ts              # row ↔ domain ↔ D
+           TO
+      103  │  │  │  │  ├─ status-transition.ts         # domain rule usin
+           g shared transitions map
+      104 -│  │  │  │  └─ priority-score.ts            # pure function, i
+          -njected `now`                                                 
+      104 +│  │  │  │  └─ priority-score.ts            # pure function, `
+          +now` passed as a parameter                                    
+      105  │  │  │  └─ auth/
+      106  │  │  │     ├─ auth.routes.ts  auth.controller.ts  auth.servic
+           e.ts
+      107  │  │  │     ├─ user.repository.ts  sqlite-user.repository.ts
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Step 3 is done and I've stopped at the OrderRepository interface; nothing is
+  committed. Typecheck, lint and Prettier are clean, and npm run db:seed -w
+  server works. Running it twice still leaves 10 orders (3 completed, 3 in
+  progress, 4 pending). The database file is at server/data/smart-erp.db and git
+  ignores it.
+
+  What was added
+
+  - Config: env.ts (server/src/config/env.ts) validates NODE_ENV, PORT and
+    DB_PATH at startup. A bad value stops startup with every problem listed. A
+    relative DB_PATH is resolved from server/, so the file lands in server/data/
+    whichever folder you run from. .env.example (server/.env.example) documents
+    the three variables.
+  - Connection: connection.ts (server/src/db/connection.ts) has
+    openDatabase(filename), which creates the folder if needed and turns on
+    foreign keys and WAL.
+  - Migrations: migrate.ts (server/src/db/migrate.ts) has runMigrations(db),
+    which applies new .sql files in name order, one transaction each, and
+    records them. The same function will serve your server startup and the
+    :memory: tests.
+  - Schema: 001_init.sql (server/src/db/migrations/001_init.sql) creates orders
+    as a STRICT table.
+    - CHECK constraints mirror the Zod rules, each commented with the shared
+      constant it copies.
+  - Seed: seed.ts (server/src/db/seed.ts) has buildSeedOrders(now) and
+    seedOrders(db, now).
+    - Due dates run from 5 days overdue to 30 days out, all relative to today.
+    - The two CLI entry points are in scripts/ (server/src/scripts/).
+  - Orders module:
+    - order.ts (server/src/modules/orders/order.ts) defines the domain type
+      Order, which is OrderDto without priorityScore.
+    - order.repository.ts (server/src/modules/orders/order.repository.ts) is the
+      async interface, with now passed to create and updateStatus as you asked.
+  - Shared: iso-date.ts (shared/src/iso-date.ts) adds toIsoDate and addDays.
+    "Today" means the UTC date.
+  - Docs: the plan's folder tree and §3.7 now match what was built. §3.7 now
+    says the repository generates the UUID, as the README states.
+  - Packages: Express 5.3, better-sqlite3 13.2, tsx, and the type packages.
+
+  Checked against an in-memory database
+
+  - The table rejects quantities of 0, 1,000,001 and 1.5, the status done, the
+    due dates 2026-02-30, tomorrow and 2027-01-01 10:00, and product names that
+    are empty or 121 characters long.
+  - Migrations run only once. loadEnv rejects bad values and lists every
+    problem.
+  - SQLite's query plan confirms both list queries use the new indexes:
+    - "filter by status, sorted by due date" uses the (status, due_date, id)
+      index;
+    - the default sort uses the (due_date, id) index.
+
+  Changes from the plan
+
+  - Each index ends with id. Your list query should sort with ORDER BY due_date,
+    id. Ordering by due date alone gives no fixed order for orders due the same
+    day, so pagination can skip or repeat them. With id in the index, that
+    tie-breaker costs no extra sort.
+  - npm install -w server @smart-erp/shared crashes npm. It's an npm bug with
+    installing a workspace package by name. I added the dependencies to
+    server/package.json by hand and ran a plain npm install instead.
+
+  For your GET route
+
+  - Call runMigrations(db) once at startup, after
+    openDatabase(loadEnv().dbPath).
+  - Express 5 makes req.query read-only, so validation middleware can't replace
+    it with the parsed result. Parse with listOrdersQuerySchema and pass the
+    result on yourself, for example via res.locals.
+  - findMany takes limit and offset, so convert with offset = (page - 1) *
+    limit.
+  - The createdAt sort has no index. That's fine at this size; add (created_at,
+    id) if the table grows.

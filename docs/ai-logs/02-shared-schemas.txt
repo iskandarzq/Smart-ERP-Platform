@@ -1,0 +1,538 @@
+
+> <ide_opened_file>The user opened the file d:\projects\Smart-ERP\package.json
+  in the IDE. This may or may not be related to the current
+  task.</ide_opened_file>
+
+> Continue with the second step of the @docs/ARCHITECTURE_PLAN.md  for shared
+  schemas and types. Wait for me to approve design decisions.
+  ⎿  Read docs\ARCHITECTURE_PLAN.md (187 lines)
+
+● I'll look at the current state of the repo before proposing the design for
+  shared/.
+
+  Searched for 1 pattern, read 3 files, ran 2 shell commands (ctrl+o to expand)
+
+● I've read the brief, the plan and the current shared/ stub. Below is the
+  design for Step 2. Nothing is written yet. Decisions 1–4 need your call; 5–9
+  are what I'll do unless you object.
+
+  Step 2 scope
+
+  - Files: shared/src/ with order-status.ts, order.schemas.ts, auth.schemas.ts,
+    dto.ts and index.ts.
+  - Package changes: add zod and a typecheck script to shared/package.json, and
+    set module options in shared/tsconfig.json.
+  - No server or client code. The schema unit tests belong in server/tests/unit
+    (Step 4), because Jest arrives with the server. For this step, I'll check
+    the work with typecheck, lint and format:check.
+
+  Decisions that need your call
+
+  1. Status transitions. The brief says "toggle Pending ↔ In Progress", but it
+  also lists Completed.
+  pending     → in_progress
+  in_progress → pending | completed
+  completed   → (none: terminal)
+  - I recommend this rule set. It blocks Pending → Completed, because work has
+    to start before it can finish. It also makes Completed final, so a finished
+    order can't be reopened by accident.
+  - It lives in shared/ as ORDER_STATUS_TRANSITIONS plus a pure
+    canTransitionStatus(from, to) function.
+  - The server throws a 409 when the function returns false. The client uses the
+    same function to decide which buttons to show, so the rule exists in one
+    place.
+
+  2. Status values on the wire.
+  - I recommend lowercase codes: 'pending' | 'in_progress' | 'completed'.
+  - Display labels ("In Progress") are a presentation concern, so they go in the
+    client.
+  - Stable codes mean that renaming a label never breaks the API or the
+    database.
+
+  3. "Due date not in the past" rule.
+  - I recommend keeping it out of the shared schema. To check it, the schema
+    would have to read the current date, which makes it non-deterministic. It
+    would also clash with the plan's injected Clock.
+  - The shared schema only checks that the value is a real YYYY-MM-DD calendar
+    date (so 2026-02-30 fails).
+  - The server service enforces "not in the past" using the Clock and returns a
+    400 if it fails.
+  - The client adds min={today} to the date picker.
+
+  4. Sorting by priority across pages.
+  - My earlier plan said to compute the priority score per page in the service.
+    That means sort=priority would only order rows within each page, which is
+    misleading.
+  - Option A (recommended): the contract offers only sort=dueDate|createdAt, and
+    the priority score is shown per row. Proper priority sorting, using the
+    formula in SQL with julianday, goes into the README's future improvements.
+  - Option B: include sort=priority now. The repository then repeats the formula
+    in SQL, and a test checks that the SQL and TypeScript results match. This
+    duplicates logic, but it is the more useful feature.
+
+  Defaults I'll use unless you object
+
+  5. Zod 4 (zod@^4.6, the current stable release). It provides z.iso.date(),
+  z.uuid() and z.strictObject().
+
+  6. Request schemas
+
+  ┌───────────────────────────┬─────────────────────────────────────────────┐
+  │          Schema           │                   Fields                    │
+  ├───────────────────────────┼─────────────────────────────────────────────┤
+  │ createOrderSchema         │ productName: trimmed, 1–120                 │
+  │ (strict)                  │ chars<br>quantity: integer,                 │
+  │                           │ 1–1,000,000<br>dueDate: ISO date            │
+  ├───────────────────────────┼─────────────────────────────────────────────┤
+  │ updateOrderStatusSchema   │ { status }                                  │
+  │ (strict)                  │                                             │
+  ├───────────────────────────┼─────────────────────────────────────────────┤
+  │ orderIdParamsSchema       │ { id: uuid }                                │
+  ├───────────────────────────┼─────────────────────────────────────────────┤
+  │                           │ page: coerced, default 1<br>limit: coerced, │
+  │ listOrdersQuerySchema     │  1–100, default 20<br>status?<br>sort (see  │
+  │                           │ decision 4)                                 │
+  ├───────────────────────────┼─────────────────────────────────────────────┤
+  │ loginSchema (strict)      │ username: trimmed, 1–50 chars<br>password:  │
+  │                           │ 1–128 chars                                 │
+  └───────────────────────────┴─────────────────────────────────────────────┘
+
+  - Strict objects: a request with extra keys gets a 400. For example, a client
+    that sends status when creating an order is told so instead of having the
+    field silently ignored. New orders always start as pending.
+  - Numbers aren't coerced in JSON bodies. A JSON body already carries real
+    numbers, so a string quantity such as "5" is a client bug and should fail.
+    Query strings are always text, so page and limit are coerced to numbers.
+  - The quantity cap is a sanity limit, not a business rule. It keeps absurd
+    values out of the database.
+  - No password-length rule on login. Password policy only matters when
+    passwords are created, and there's no registration.
+
+  7. Types
+  - Request types come from the schemas with z.infer, so the schema and the type
+    can never drift apart.
+  - Response types are plain TypeScript interfaces, because the server builds
+    them and the compiler already checks them:
+    - OrderDto { id, productName, quantity, status, dueDate, priorityScore,
+      createdAt, updatedAt }
+    - PaginatedResponse<T> { data: T[]; meta: { page, limit, total } }
+    - LoginResponse { token, user: { id, username } }
+  - Error shape: ApiErrorBody { error: { code: ErrorCode; message; details?: {
+    path, message }[] } }.
+    - ErrorCode is a closed union: VALIDATION_ERROR | UNAUTHORIZED | NOT_FOUND |
+      INVALID_STATUS_TRANSITION | INTERNAL_ERROR.
+    - details carries the failing field paths, so the form can attach each
+      message to its input with aria-describedby.
+
+  8. as const objects instead of TypeScript enum.
+  - My plan said "const enum". That doesn't work here: isolatedModules can't
+    inline a const enum from another package, and plain enums emit runtime code
+    with awkward typing.
+  - Instead: ORDER_STATUSES = ['pending', 'in_progress', 'completed'] as const,
+    with type OrderStatus = (typeof ORDER_STATUSES)[number]. The Zod schema is
+    built with z.enum(ORDER_STATUSES).
+
+  9. Module settings
+  - shared/package.json gets "type": "module" and "exports": { ".":
+    "./src/index.ts" }, so it exports its TypeScript source with no build step.
+  - shared/tsconfig.json gets module: ESNext, moduleResolution: Bundler and
+    noEmit, with extensionless relative imports.
+  - This means the server and the client also need Bundler-style resolution: tsx
+    or Vite at runtime, and ts-jest for tests. I'll set that up in Step 3 and
+    record it then.
+
+  Reply with your answers to 1–4, plus any changes to 5–9, and I'll implement
+  Step 2.
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> 1. Yes I agree with this rule set
+  2. Go ahead with making the codes for each status lowercase.
+  3. I believe it is sensible for this rule to be kept out of the schema,
+  however, you do not need to implement the Clock from the plan, as i think
+  passing now as a function parameter gives the same testability.
+  4. I will go with Option A for now, Option B may be too messy currently.
+     8-9. Yup, please adhere to TypeScript source as of right now.
+
+  The rest is fine thank you
+
+● Thanks. I'll implement Step 2 with those answers, passing now as a function
+  parameter instead of building a Clock. First I'll install Zod into the shared
+  workspace.
+
+  Read 2 files, ran 1 shell command (ctrl+o to expand)
+
+● Write(shared\package.json)
+  ⎿  Added 8 lines
+       3    "version": "0.1.0",
+       4    "private": true,
+       5    "description": "Contracts shared by client and server: Zod sc
+          hemas, enums and DTO types",
+       6 +  "type": "module",                                            
+       7 +  "sideEffects": false,                                        
+       8 +  "exports": {                                                 
+       9 +    ".": "./src/index.ts"                                      
+      10 +  },                                                           
+      11 +  "scripts": {                                                 
+      12 +    "typecheck": "tsc -p tsconfig.json"                        
+      13 +  },                                                           
+      14    "dependencies": {
+      15      "zod": "^4.6.7"
+      16    }
+
+● Write(shared\tsconfig.json)
+  ⎿  Added 7 lines
+       1  {
+       2    "extends": "../tsconfig.base.json",
+       3 +  "compilerOptions": {                                         
+       4 +    "module": "ESNext",                                        
+       5 +    "moduleResolution": "Bundler",                             
+       6 +    "lib": ["ES2022"],                                         
+       7 +    "types": [],                                               
+       8 +    "noEmit": true                                             
+       9 +  },                                                           
+      10    "include": ["src"]
+      11  }
+
+● Write(shared\src\order-status.ts)
+  ⎿  Wrote 23 lines to shared\src\order-status.ts
+       1 /**
+       2  * Order status codes as sent over the API and stored in the dat
+         abase.
+       3  * Display labels ("In Progress") belong to the client, so renam
+         ing a label never
+       4  * touches the API contract or stored data.
+       5  */
+       6 export const ORDER_STATUSES = ['pending', 'in_progress', 'comple
+         ted'] as const;
+       7
+     … +16 lines (ctrl+o to expand)
+
+● Write(shared\src\order.schemas.ts)
+  ⎿  Wrote 67 lines to shared\src\order.schemas.ts
+       1 import { z } from 'zod';
+       2 import { ORDER_STATUSES } from './order-status';
+       3
+       4 export const PRODUCT_NAME_MAX_LENGTH = 120;
+       5 /** Sanity cap to keep absurd values out of the database; not a
+         business rule. */
+       6 export const QUANTITY_MAX = 1_000_000;
+       7 export const PAGE_LIMIT_DEFAULT = 20;
+       8 export const PAGE_LIMIT_MAX = 100;
+       9
+     … +58 lines (ctrl+o to expand)
+
+● Write(shared\src\auth.schemas.ts)
+  ⎿  Wrote 23 lines to shared\src\auth.schemas.ts
+       1 import { z } from 'zod';
+       2
+       3 export const USERNAME_MAX_LENGTH = 50;
+       4 /** Caps the input handed to bcrypt.compare so oversized payload
+         s can't waste CPU. */
+       5 export const PASSWORD_MAX_LENGTH = 128;
+       6
+       7 /**
+       8  * Login only checks presence and size. Password policy (length,
+          complexity) belongs to
+     … +15 lines (ctrl+o to expand)
+
+● Write(shared\src\dto.ts)
+  ⎿  Wrote 63 lines to shared\src\dto.ts
+       1 // Response shapes. These are plain interfaces rather than Zod s
+         chemas: the server
+       2 // builds them, so the compiler already checks them, and validat
+         ing our own responses
+       3 // at runtime would add cost without catching anything new.
+       4 import type { OrderStatus } from './order-status';
+       5
+       6 export interface OrderDto {
+       7   /** UUID. The UI shows a short form. */
+       8   id: string;
+     … +55 lines (ctrl+o to expand)
+
+● Write(shared\src\index.ts)
+  ⎿  Wrote 4 lines to shared\src\index.ts
+      1 export * from './order-status';
+      2 export * from './order.schemas';
+      3 export * from './auth.schemas';
+      4 export * from './dto';
+
+● Files are written. Next I'll run typecheck, lint and Prettier.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The remaining Prettier warnings are in files I didn't touch. I'll list them,
+  then run a quick behaviour check on the schemas by compiling them to a scratch
+  folder.
+
+  Ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● The scratch compile tripped over TypeScript 6's stricter rootDir and
+  deprecation checks. The project config itself is fine, so I'll pass those two
+  flags for the scratch build only.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 16 checks pass. Option A promised a README entry for priority sorting, so
+  I'll add that row to the future-improvements table.
+
+● Update(README.md)
+  ⎿  Added 1 line
+      15  | Rate limiting on `POST /api/auth/login` | Slows down password
+          -guessing attacks | Only matters once the API is publicly deplo
+          yed |
+      16  | Structured logging with request IDs (e.g. pino) | Lets one re
+          quest be traced through logs in production | Console logging is
+           enough for local development |
+      17  | Build step for `shared/` | Lets the server ship as compiled J
+          avaScript | `shared/` exports TypeScript source, which tsx, ts-
+          jest and Vite all read directly |
+      18 +| Sort orders by priority score (`sort=priority`) | Managers co
+         +uld see the most urgent orders first across all pages | The sco
+         +re is computed per row in TypeScript; sorting across pages woul
+         +d mean repeating the formula in SQL (`julianday`) and testing t
+         +hat both match |                                               
+      19  | Card layout for the order table on mobile | Easier to read on
+           small screens | A horizontally scrollable table meets the resp
+          onsive requirement |
+         \ No newline at end of file
+
+● Step 2 is done and I've stopped there; nothing is committed. Typecheck and
+  lint pass and shared/ is Prettier-clean. A quick check of the schemas against
+  16 cases (valid and invalid inputs) passed. That check was a throwaway script;
+  the real schema tests come with Jest in Step 4.
+
+  What was added
+
+  - order-status.ts (shared/src/order-status.ts): the three lowercase status
+    codes, the transitions you approved, and canTransitionStatus(from, to).
+  - order.schemas.ts (shared/src/order.schemas.ts): the create, update-status,
+    order-id and list-query schemas, their types, and the limits (name length,
+    quantity cap, page size).
+    - sort only accepts dueDate or createdAt, per Option A.
+    - The schema checks that dueDate is a real calendar date. The "not in the
+      past" rule is left to the server, which will receive now as a function
+      argument.
+  - auth.schemas.ts (shared/src/auth.schemas.ts): loginSchema and LoginInput.
+  - dto.ts (shared/src/dto.ts): the response types (OrderDto,
+    PaginatedResponse<T>, LoginResponse) and the error shape (ApiErrorBody with
+    a closed ErrorCode list).
+  - index.ts (shared/src/index.ts): re-exports everything as @smart-erp/shared.
+  - package.json (shared/package.json): now exports the TypeScript source
+    directly, depends on zod@^4.6.7 and has a typecheck script.
+  - tsconfig.json (shared/tsconfig.json): Bundler-style module resolution and no
+    compiled output.
+    - It allows only standard JavaScript (no browser or Node globals), so code
+      that only works on the client or only on the server fails the typecheck.
+  - README.md: a row for priority sorting in Future improvements, as Option A
+    required.
+
+  Things to know
+
+  - Step 3 must match the module setup. The shared files import each other
+    without file extensions, so the server has to use Bundler-style resolution:
+    tsx to run and ts-jest for tests. Standard Node resolution (NodeNext) would
+    reject them.
+  - Prettier reports 4 other files: CLAUDE.md, README.md, docs/AI_USAGE_LOG.md
+    and docs/ARCHITECTURE_PLAN.md. Their formatting problems were already there
+    before this step. I added one table row to the README and left the rest
+    alone. Running npm run format would fix all four whenever you like.
+
+  Recommendation (not done)
+
+  The plan and CLAUDE.md don't yet record today's decisions:
+  - the transition rules
+  - lowercase status codes
+  - now as a parameter instead of clock.ts
+  - no priority sorting
+
+  The plan's folder tree still lists clock.ts, so a later step could build it by
+  mistake. I suggest adding these to the Decisions section of CLAUDE.md and
+  removing clock.ts from the plan. Shall I do that?
+
+> <ide_opened_file>The user opened the file d:\projects\Smart-ERP\CLAUDE.md in
+  the IDE. This may or may not be related to the current
+  task.</ide_opened_file>
+
+> yeah just do that real quick.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Update(CLAUDE.md)  ⎿  Added 8 lines
+      15  - Auth: JWT, login only. POST /api/auth/login, users stored wit
+          h bcrypt hashes, one seeded
+      16    manager account. All /api/orders routes require a valid token
+          . No registration, no roles.
+      17  - No DELETE endpoint: the brief only asks for list, create and
+          update status.
+      18 +- Order status codes are lowercase: pending, in_progress, compl
+         +eted. Display labels live in                                   
+      19 +  the client. Statuses are `as const` arrays, not TS enums.    
+      20 +- Status transitions: pending → in_progress; in_progress → pend
+         +ing | completed; completed is                                  
+      21 +  terminal. Defined once in shared/ (`canTransitionStatus`); il
+         +legal moves return 409.                                        
+      22 +- Time: no Clock abstraction. Time-dependent functions take `no
+         +w` as a parameter (e.g.                                        
+      23 +  `calculatePriority(order, now)`, the "due date not in the pas
+         +t" check in the service).                                      
+      24 +- Priority score is computed per row, never stored. No `sort=pr
+         +iority` for now: list sorting                                  
+      25 +  is `dueDate` (asc, default) or `createdAt` (desc). Priority s
+         +orting is a future improvement.                                
+      26 
+      27  ## Testing
+      28  - Server: Jest + Supertest, against an in-memory SQLite databas
+          e (never the real DB file).
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 1 line
+      32  1. **No controller layer.** Routes call the service directly, s
+          o HTTP concerns (req/res, status codes) would leak into either
+          routes or service. Add thin **controllers**: the service stays
+          HTTP-agnostic, is unit-testable with a fake repo, and can be li
+          fted into a separate microservice unchanged (SRP).
+      33  2. **Error flow is drawn backwards.** The error handler doesn't
+           "send to the route". It's the *last Express middleware* and wr
+          ites the response itself. Services and repositories should **th
+          row typed domain errors** (`NotFoundError`, `ValidationError`,
+          `InvalidStatusTransitionError`) and never know the handler exis
+          ts. The handler maps them to 400/401/404/409/500. Also add the
+          missing **repository → error path** (SQLite failures) and a **4
+          04 handler for unknown routes**.
+      34  3. **Zod is drawn as a side call, but it belongs in the request
+           pipeline.** Recommended chain: `helmet → cors → json → authent
+          icate → validate(schema) → controller → service → repository`,
+          with `errorHandler` last.
+      35 -4. **Priority score must be computed, not stored.** It depends 
+         -on *days until the due date*, so a stored value goes stale ever
+         -y day. Make it a **pure function** `calculatePriority(order, no
+         -w)` with an injected clock, so it's deterministic in tests. Tra
+         -de-off to document: sorting by priority across pages would need
+         - the formula in SQL (`julianday`). For now, compute it in the s
+         -ervice per page. Call it a rule-based heuristic in the docs rat
+         -her than overselling it as "AI".                               
+      35 +4. **Priority score must be computed, not stored.** It depends 
+         +on *days until the due date*, so a stored value goes stale ever
+         +y day. Make it a **pure function** `calculatePriority(order, no
+         +w)`, with `now` passed as a parameter (no Clock abstraction), s
+         +o it's deterministic in tests. Trade-off to document: sorting b
+         +y priority across pages would need the formula in SQL (`juliand
+         +ay`). Decided: compute it in the service per row and don't offe
+         +r `sort=priority` for now. Call it a rule-based heuristic in th
+         +e docs rather than overselling it as "AI".                     
+      36  5. **Depend on interfaces.** Define an `OrderRepository` interf
+          ace with a `SqliteOrderRepository` implementation, and wire eve
+          rything in one **composition root** (manual DI, no container li
+          brary). This lets you swap SQLite for Postgres and pass a fake
+          in tests (DIP).
+      37  6. **App factory.** `createApp(deps)` builds the Express app wi
+          thout listening, and `server.ts` handles listening and graceful
+           shutdown. Supertest can then hit the app with an in-memory `:m
+          emory:` DB.
+      38  7. **IDs.** Prefer UUIDs (`crypto.randomUUID()`) over autoincre
+          ment integers. Services can generate them without coordinating
+          with the DB, which suits the microservices story. Display a sho
+          rt form in the UI.
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 1 line
+      47 
+      48  ### API contract (to confirm at implementation)
+      49  - `POST /api/auth/login` → `{ token }`
+      50 -- `GET /api/orders?page=&limit=&status=&sort=dueDate|priority` 
+         -→ `{ data: Order[], meta: { page, limit, total } }`            
+      50 +- `GET /api/orders?page=&limit=&status=&sort=dueDate|createdAt`
+         + → `{ data: Order[], meta: { page, limit, total } }`           
+      51  - `POST /api/orders` → `201 Order`
+      52  - `PATCH /api/orders/:id` with body `{ status }` → `200 Order`
+          (404 if unknown, 409 if the transition is illegal)
+      53  - Errors: `{ error: { code, message, details? } }`
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 1 line
+      70  ├─ shared/                   # one place for each contract
+      71  │  ├─ package.json  tsconfig.json
+      72  │  └─ src/
+      73 -│     ├─ order-status.ts     # OrderStatus const enum + allowed
+         - transitions map                                               
+      73 +│     ├─ order-status.ts     # ORDER_STATUSES (as const) + tran
+         +sitions map + canTransitionStatus                              
+      74  │     ├─ order.schemas.ts    # createOrderSchema, updateStatusS
+          chema, listOrdersQuerySchema
+      75  │     ├─ auth.schemas.ts     # loginSchema
+      76  │     ├─ dto.ts              # OrderDto, PaginatedResponse<T>,
+          ApiError (z.infer types)
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 2 lines
+      109  │  │  │  └─ not-found.ts
+      110  │  │  └─ common/
+      111  │  │     ├─ errors.ts        # AppError hierarchy
+      112 -│  │     ├─ logger.ts        # pino, request id               
+      113 -│  │     └─ clock.ts         # Clock interface for testable ti
+          -me                                                            
+      112 +│  │     └─ logger.ts        # pino, request id               
+      113  │  └─ tests/
+      114  │     ├─ unit/               # priority-score, status-transiti
+           on, order.service (fake repo), schemas
+      115  │     ├─ integration/        # orders.api.test.ts, auth.api.te
+           st.ts (supertest + :memory:)
+
+● I've recorded today's decisions in CLAUDE.md and updated the plan so it no
+  longer contradicts them.
+
+  CLAUDE.md: the Decisions section now has four new entries:
+  - Status codes are lowercase, display labels live in the client, and statuses
+    use as const arrays rather than TS enums.
+  - The transition rules are defined once in shared/, and an illegal move
+    returns 409.
+  - There's no Clock: time-dependent functions take now as a parameter.
+  - The priority score is computed per row and never stored. Sorting is dueDate
+    (oldest first, the default) or createdAt (newest first), with no
+    sort=priority.
+
+  ARCHITECTURE_PLAN.md (docs/ARCHITECTURE_PLAN.md):
+  - §3.4 now says now is a plain parameter and that sort=priority is left out
+    for now.
+  - The API contract now reads sort=dueDate|createdAt.
+  - The order-status.ts comment in the folder tree now matches the as const
+    design.
+  - clock.ts is gone from the server folder tree.
+
+  There's still one mismatch I left alone: the plan lists logger.ts using pino,
+  but the README's Future improvements says console logging is enough for now.
+  Worth settling before Step 5.
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> yeah dont bother with the logger.ts for now, just leave it in future
+  improvements, so remove it first
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Update(docs\ARCHITECTURE_PLAN.md)
+  ⎿  Added 1 line, removed 2 lines
+      108  │  │  │  ├─ error-handler.ts # AppError → HTTP status mapping
+      109  │  │  │  └─ not-found.ts
+      110  │  │  └─ common/
+      111 -│  │     ├─ errors.ts        # AppError hierarchy             
+      112 -│  │     └─ logger.ts        # pino, request id               
+      111 +│  │     └─ errors.ts        # AppError hierarchy             
+      112  │  └─ tests/
+      113  │     ├─ unit/               # priority-score, status-transiti
+           on, order.service (fake repo), schemas
+      114  │     ├─ integration/        # orders.api.test.ts, auth.api.te
+           st.ts (supertest + :memory:)
+
+● I removed logger.ts from the folder tree in ARCHITECTURE_PLAN.md
+  (docs/ARCHITECTURE_PLAN.md), so server/src/common/ now holds only errors.ts.
+  Nothing else in the docs mentioned a logger file. The README's Future
+  improvements table still has its "Structured logging with request IDs (e.g.
+  pino)" row.
+
+  Step 3 is next when you're ready.
