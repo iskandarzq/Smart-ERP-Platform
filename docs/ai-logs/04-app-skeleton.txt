@@ -1,0 +1,646 @@
+
+> <ide_opened_file>The user opened the file d:\projects\Smart-ERP\README.md in
+  the IDE. This may or may not be related to the current
+  task.</ide_opened_file>
+
+> Plan the app skeleton in step 5 of @docs/ARCHITECTURE_PLAN.md , without the
+  order routes.  Include the following: common/errors.ts (AppError hierarchy:
+  ValidationError, NotFoundError, InvalidStatusTransitionError),
+  middleware/error-handler.ts (maps errors to the ApiErrorBody shape in
+  shared/), middleware/not-found.ts, middleware/validate.ts (Express 5 makes
+  query read-only, so pass parsed data via res.locals), app.ts with
+  createApp(deps), server.ts (loadEnv -> openDatabase -> runMigrations ->
+  listen, with graceful shutdown), containers.ts, helmet, CORS for the Vite dev
+  URL (add CORS_ORIGIN to the env schema and .env.example), and GET
+  /api/health. Add a dev script using tsx watch. Leave a clearly marked place
+  in createApp and container.ts where I will mount my order router. Do not
+  write the SQLite repository, service, controller, or order routes; I will
+  write them myself. List the design decisions that need my approval first.
+  ⎿  Read docs\ARCHITECTURE_PLAN.md (189 lines)
+
+● I'll start by reading the existing server and shared code so the plan builds
+  on what's already there.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● I've finished reading the existing server and shared code. Four decisions will
+  change what gets built, so I'll ask you about those before writing the plan,
+  with smaller defaults included for you to approve or override. · summary
+
+● Answered Claude's questions:
+  ⎿  · Express 5 makes req.query read-only. Where should validate() put the
+     parsed data for your order controllers to read? → All in res.locals
+     (Recommended)
+     · How should the marked place for mounting your order router look in
+     createApp and container.ts? → Commented placeholder (Recommended)
+     · What should GET /api/health check? → Process + DB ping (Recommended)
+     · express.json() raises its own errors for malformed JSON (400) and
+     oversized bodies (413), and the shared ErrorCode union has no exact code
+     for them. How should they map? → Reuse VALIDATION_ERROR (Recommended)
+
+● Answers noted. Writing the plan now.
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  Error: The user doesn't want to proceed with this tool use. The tool use
+     was rejected (eg. if it was a file edit, the new_string was NOT written to
+     the file). The user provided the following reason for the rejection:  Hold
+     on before implementing, can you answer these questions.
+
+     Why createApp() doesn't call listen(). Supertest can then test the app
+     without opening a real port. Testability is the main reason for splitting
+     app.ts and server.ts.
+
+     What a "composition root" is (container.ts). It's the single place where
+     real objects get created and connected (db → repository → service →
+     controller → router). Everything else just receives what it needs. This is
+     dependency injection without a framework.
+
+     Why AppDeps gets checkDatabase and not the whole db. The app only gets what
+     it needs, which keeps it decoupled and easy to fake in tests.
+
+● Your three explanations are right. Here's what I'd add to each, plus one place
+  where my plan differs slightly from your description.
+
+  1. Why createApp() doesn't call listen()
+  You're right that testability is the main reason. Supertest's request(app)
+  opens a temporary port and closes it after each request, so tests never
+  collide on port 3000 or leave servers running. Each test file can also build
+  its own app around its own :memory: database.
+
+  A second reason is that it separates two jobs:
+  - app.ts only decides how a request becomes a response.
+  - server.ts runs the process: the port, signal handlers, process.exitCode and
+    closing the database.
+
+  Without the split, importing the app in a test would also register SIGINT
+  handlers and start listening.
+
+  2. Composition root (container.ts)
+  Your description is right. The practical benefit is that container.ts is the
+  only file that names concrete classes like SqliteOrderRepository. Everything
+  else depends on interfaces such as OrderRepository. Moving to Postgres changes
+  one line there, and tests can wire a fake repository instead.
+
+  One difference from your description: in my plan, server.ts opens the
+  database, not container.ts. The container receives db already open and wires
+  everything from the repository onward. I did it this way because the database
+  belongs to the process lifecycle:
+  - migrations must run before anything is wired;
+  - shutdown must close the database;
+  - tests need to pass in a :memory: database.
+
+  If you'd rather container.ts open the database too, it would have to return db
+  so server.ts can close it on shutdown. That also works, but I think the
+  current split is cleaner.
+
+  3. Why AppDeps gets checkDatabase and not the whole db
+  You're right; this is interface segregation. Concretely:
+  - app.ts never imports a better-sqlite3 type, so a database swap doesn't touch
+    it.
+  - In tests, () => {} gives the 200 case and () => { throw new Error() } gives
+    the 503 case, with no broken database to fake.
+  - The app layer can't run SQL directly and bypass the repository.
+
+  The plan itself hasn't changed. I'm submitting it again for your approval.
+
+● Approved Claude's plan
+  ⎿  Plan saved to:
+     C:\Users\User\.claude\plans\plan-the-app-skeleton-magical-acorn.md · /plan
+     to edit
+     Step 5 (partial): Express app skeleton, without order routes
+
+     Context
+
+     Steps 1–3 are merged: tooling, shared/ contracts, and env, DB, migrations,
+     seed and the OrderRepository interface. Step 5 of docs/ARCHITECTURE_PLAN.md
+     adds the HTTP layer. This step builds only the skeleton: error hierarchy,
+     middleware, createApp(deps), composition root, entry point with graceful
+     shutdown, helmet, CORS and GET /api/health.
+
+     Out of scope (you're writing these): the SQLite repository, service,
+     controller and order routes. Auth is also excluded because it's a later
+     step. createApp and container.ts get clearly marked placeholders where your
+     order router plugs in.
+
+     Decisions you've already made
+
+     - validate(): body, query and params are all parsed into
+       res.locals.validated, and req.* stays raw.
+     - Router hook: a commented ORDERS MODULE placeholder in both files. When
+       ready, you add a required orderRouter: Router to AppDeps.
+     - Health: process check plus a DB ping (SELECT 1) through an injected
+       checkDatabase(). Returns 200 { status: 'ok' }, or 503 { status:
+       'unavailable' }.
+     - Body-parser errors: malformed JSON → 400 and oversized body → 413, both
+       with code VALIDATION_ERROR. No change to shared/.
+
+     Defaults that still need your approval
+
+     1. File name container.ts (not containers.ts), to match the architecture
+        plan.
+     2. 4th error class PayloadTooLargeError (413, VALIDATION_ERROR), so the
+        handler maps every error through the hierarchy with no special cases.
+        UnauthorizedError waits for the auth step.
+     3. 500s never leak internals. The body is always "An unexpected error
+        occurred", and the full error goes to console.error. 4xx errors aren't
+        logged.
+     4. CORS_ORIGIN is a comma-separated list. Each entry must be an exact
+        origin (scheme://host:port, no path or trailing slash), and the default
+        is http://localhost:5173. credentials stays off, because auth uses a
+        Bearer header rather than cookies.
+     5. Middleware order: helmet → cors → express.json({ limit: '100kb' }) →
+        /api/health → [ORDERS placeholder] → notFound → errorHandler. Health
+        sits before the future authenticate, so it stays public.
+     6. Validation details: issues from params, query and body are collected
+        into one 400. Each path is the dot-joined Zod path with no body./query.
+        prefix, so form fields match directly (e.g. quantity).
+     7. Graceful shutdown: on the first SIGINT/SIGTERM the server stops
+        accepting connections, server.close() + closeIdleConnections() run, then
+        db.close() and exit 0. A 10s unref'd timer, or a second signal,
+        force-closes connections and exits 1. It sets process.exitCode instead
+        of calling process.exit() on the happy path.
+     8. Scope kept minimal: no request logger, no root dev script, no tests in
+        this step (see Recommendations).
+
+     Files
+
+     New: server/src/common/errors.ts
+
+     - abstract class AppError extends Error holding statusCode, code: ErrorCode
+       (from @smart-erp/shared) and optional details?: ApiErrorDetail[]. name
+       is set from new.target.name.
+     - ValidationError(details: ApiErrorDetail[], message = 'Request validation
+       failed') → 400 VALIDATION_ERROR.
+     - PayloadTooLargeError() → 413 VALIDATION_ERROR.
+     - NotFoundError(message) → 404 NOT_FOUND.
+     - InvalidStatusTransitionError(from: OrderStatus, to: OrderStatus) → 409
+       INVALID_STATUS_TRANSITION, message Cannot change status from X to Y. from
+       and to are exposed as readonly fields.
+
+     New: server/src/middleware/validate.ts
+
+     - RequestSchemas = { body?, query?, params? } (Zod types).
+     - Validated<S> maps each provided key to z.output<…>, and
+       ValidatedLocals<S> = { validated: Validated<S> }.
+     - ValidatedHandler<S> is a RequestHandler whose Locals generic is
+       ValidatedLocals<S>. validate(schemas) returns that same Locals type, so
+       router.get(path, validate(s), handler) type-checks without casts.
+     - Behaviour: safeParse each provided part and convert issues into { path,
+       message }. Any failure → next(new ValidationError(details)). Otherwise
+       res.locals.validated = parsed.
+
+     New: server/src/middleware/error-handler.ts
+
+     - errorHandler: ErrorRequestHandler (4 args). If res.headersSent it hands
+       off with next(err).
+     - Normalises the error first. Body-parser type === 'entity.parse.failed' →
+       ValidationError([], 'Request body is not valid JSON'), and
+       'entity.too.large' → PayloadTooLargeError.
+     - An AppError becomes res.status(statusCode).json<ApiErrorBody>(...), with
+       details included only when non-empty. Anything else is logged and returns
+       500 INTERNAL_ERROR.
+
+     New: server/src/middleware/not-found.ts
+
+     notFound: RequestHandler → next(new NotFoundError(\Route ${req.method}
+     ${req.path} not found`))`.
+
+     New: server/src/modules/health/health.routes.ts
+
+     createHealthRouter({ checkDatabase }) handles GET /: it calls
+     checkDatabase() and returns 200 { status: 'ok' }, or logs the error and
+     returns 503 { status: 'unavailable' }. This is a probe response,
+     deliberately not ApiErrorBody.
+
+     New: server/src/app.ts
+
+     - interface AppDeps { corsOrigins: readonly string[]; checkDatabase: () =>
+       void; /* ORDERS: orderRouter */ }. Deps are narrow: the app never sees
+       Env or Db.
+     - createApp(deps): Express builds the pipeline in decision 5's order with
+       no listen(). It contains this marked block:
+     // ───────────── ORDERS MODULE: mount your router here ─────────────
+     // 1. Add `orderRouter: Router` to AppDeps above.
+     // 2. app.use('/api/orders', deps.orderRouter);
+     //    (the auth step will later insert `authenticate` before it)
+     // ──────────────────────────────────────────────────────────────────
+
+     New: server/src/container.ts
+
+     - buildContainer({ env, db }): { app }, the composition root.
+     - Marked block: // ORDERS MODULE: wire repository → service → controller →
+       router here, followed by commented lines showing where new
+       SqliteOrderRepository(db)… fits and how orderRouter is passed to
+       createApp.
+     - Passes checkDatabase: () => pingDatabase(db).
+
+     New: server/src/server.ts
+
+     main() runs loadEnv() → openDatabase(env.dbPath) → runMigrations(db)
+     (closing the DB if this throws) → buildContainer → app.listen(port, cb).
+     Express 5 passes listen errors such as EADDRINUSE to the callback, which
+     logs, closes the DB and sets exit code 1. It then registers shutdown per
+     decision 7. Any top-level startup error is logged and sets exitCode = 1.
+
+     Modified
+
+     - server/src/config/env.ts: adds CORS_ORIGIN (default
+       http://localhost:5173). It is split on ,, trimmed, each entry is refined
+       so new URL(s).origin === s, and empty lists are rejected. Env gains
+       corsOrigins: string[]. Reuses the existing loadEnv and z.prettifyError
+       flow.
+     - server/.env.example: adds CORS_ORIGIN=http://localhost:5173 with a format
+       comment. The header line stays true, because every value is still the
+       default.
+     - server/src/db/connection.ts: adds pingDatabase(db): void, which runs
+       db.prepare('SELECT 1').get().
+     - server/package.json: script "dev": "tsx watch --env-file-if-exists=.env
+       src/server.ts", using the same env-file flag as db:migrate/db:seed. Deps:
+       npm i helmet cors -w server and npm i -D @types/cors -w server.
+
+     Reused, not rewritten
+
+     loadEnv (env.ts (server/src/config/env.ts)), openDatabase/Db (connection.ts
+     (server/src/db/connection.ts)), runMigrations (migrate.ts
+     (server/src/db/migrate.ts)), and ErrorCode, ApiErrorDetail, ApiErrorBody
+     and OrderStatus from shared/src (shared/src/index.ts).
+
+     Verification
+
+     1. npm run typecheck, npm run lint and npm run format:check all exit 0.
+     2. npm run dev -w server logs the listening URL. Then:
+        - curl -i localhost:3000/api/health → 200 {"status":"ok"}, with helmet
+          headers present and no X-Powered-By.
+        - curl -i localhost:3000/api/nope → 404
+          {"error":{"code":"NOT_FOUND",...}}.
+        - curl -i -X POST localhost:3000/api/nope -H 'Content-Type:
+          application/json' -d '{bad' → 400 VALIDATION_ERROR "not valid JSON".
+        - curl -i -H 'Origin: http://localhost:5173' localhost:3000/api/health →
+          Access-Control-Allow-Origin is present. With Origin: http://evil.test
+          the header is absent.
+        - Editing a file triggers a tsx restart.
+        - Ctrl+C logs the shutdown and exits cleanly, and data/smart-erp.db-wal
+          is checkpointed away.
+     3. CORS_ORIGIN=localhost:5173 npm run dev -w server fails fast with the env
+        error message.
+     4. validate.ts can only be exercised once your order routes exist. Until
+        then it is checked by typecheck only.
+
+     Recommendations (not implemented unless you ask)
+
+     - Jest + Supertest tests for health, 404, malformed JSON, error-handler
+       mapping and validate() (with a throwaway test router), using
+       buildContainer and a :memory: DB.
+     - A root dev script that runs server and client together once the client
+       exists.
+     - Request logging (e.g. pino-http with a request id).
+     - app.set('trust proxy', …) when deployed behind a proxy, which login rate
+       limiting will need.
+     - A start script for production in the deployment step.
+
+● Plan approved. I'll install the dependencies first.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● npm failed with an internal error, so I'm checking its log.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● This looks like a known arborist bug triggered by workspace installs whose
+  tree has drifted from the lockfile. I'll run a plain npm install to resync the
+  tree, then retry. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Dependencies are installed. The README change in git diff is your own edit,
+  and I'm leaving it alone. Next I'll add the dev script and update env, the DB
+  connection and .env.example.
+
+● Update(server\package.json)
+  ⎿  Added 1 line
+       4    "private": true,
+       5    "description": "Express REST API for production orders",
+       6    "scripts": {
+       7 +    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+       8      "typecheck": "tsc -p tsconfig.json",
+       9      "db:migrate": "tsx --env-file-if-exists=.env src/scripts/mi
+          grate.ts",
+      10      "db:seed": "tsx --env-file-if-exists=.env src/scripts/seed.
+          ts"
+
+● Update(server\src\config\env.ts)
+  ⎿  Added 34 lines
+       5  /** The server/ package root, so a relative DB_PATH never depen
+          ds on the current directory. */
+       6  const SERVER_ROOT = path.resolve(__dirname, '..', '..');
+       7 
+       8 +/** The Vite dev server, which is the only browser client durin
+         +g local development. */                                        
+       9 +const DEFAULT_CORS_ORIGIN = 'http://localhost:5173';           
+      10 +                                                               
+      11 +/**                                                            
+      12 + * True for a bare origin such as `http://localhost:5173`. The 
+         +browser sends the Origin header                                
+      13 + * in exactly that form, so a path or trailing slash here would
+         + never match and CORS would                                    
+      14 + * silently fail; rejecting it at startup surfaces the mistake 
+         +immediately.                                                   
+      15 + */                                                            
+      16 +function isExactOrigin(value: string): boolean {               
+      17 +  return URL.canParse(value) && new URL(value).origin === value
+         +;                                                              
+      18 +}                                                              
+      19 +                                                               
+      20  const envSchema = z.object({
+      21    NODE_ENV: z.enum(['development', 'test', 'production']).defau
+          lt('development'),
+      22    PORT: z.coerce.number().int().min(1).max(65_535).default(3000
+          ),
+      23    DB_PATH: z.string().trim().min(1).default('data/smart-erp.db'
+          ),
+      24 +  // Comma-separated so a deployed frontend and local dev can b
+         +oth be allowed.                                                
+      25 +  CORS_ORIGIN: z                                               
+      26 +    .string()                                                  
+      27 +    .default(DEFAULT_CORS_ORIGIN)                              
+      28 +    .transform((value) =>                                      
+      29 +      value                                                    
+      30 +        .split(',')                                            
+      31 +        .map((origin) => origin.trim())                        
+      32 +        .filter((origin) => origin.length > 0),                
+      33 +    )                                                          
+      34 +    .pipe(                                                     
+      35 +      z                                                        
+      36 +        .array(                                                
+      37 +          z.string().refine(isExactOrigin, {                   
+      38 +            error: (issue) =>                                  
+      39 +              `"${String(issue.input)}" must be an origin like 
+         +${DEFAULT_CORS_ORIGIN} (scheme://host:port, no path or trailing
+         + slash)`,                                                      
+      40 +          }),                                                  
+      41 +        )                                                      
+      42 +        .min(1, 'At least one origin is required'),            
+      43 +    ),                                                         
+      44  });
+      45 
+      46  export type NodeEnv = z.infer<typeof envSchema>['NODE_ENV'];
+     ...
+      50    port: number;
+      51    /** Absolute path, or `:memory:`. */
+      52    dbPath: string;
+      53 +  /** Browser origins allowed to call the API. */              
+      54 +  corsOrigins: string[];                                       
+      55  }
+      56 
+      57  /**
+
+● Update(server\src\config\env.ts)
+  ⎿  Added 2 lines, removed 1 line
+      64      throw new Error(`Invalid environment variables:\n${z.pretti
+          fyError(result.error)}`);
+      65    }
+      66 
+      67 -  const { NODE_ENV, PORT, DB_PATH } = result.data;             
+      67 +  const { NODE_ENV, PORT, DB_PATH, CORS_ORIGIN } = result.data;
+      68    return {
+      69      nodeEnv: NODE_ENV,
+      70      port: PORT,
+      71      dbPath: DB_PATH === IN_MEMORY_DB_PATH ? DB_PATH : path.reso
+          lve(SERVER_ROOT, DB_PATH),
+      72 +    corsOrigins: CORS_ORIGIN,                                  
+      73    };
+      74  }
+
+● Update(server\.env.example)
+  ⎿  Added 4 lines
+       8 
+       9  # SQLite database file. Relative paths resolve from the server/
+           folder, not the current directory.
+      10  DB_PATH=data/smart-erp.db
+      11 +                                                               
+      12 +# Browser origins allowed to call the API, comma-separated. Eac
+         +h must be exactly                                              
+      13 +# scheme://host:port with no path or trailing slash. The defaul
+         +t is the Vite dev server.                                      
+      14 +CORS_ORIGIN=http://localhost:5173                              
+
+● Update(server\src\db\connection.ts)
+  ⎿  Added 5 lines
+      21    }
+      22    return db;
+      23  }
+      24 +                                                               
+      25 +/** Throws if the database can't answer a trivial query (closed
+         + handle, unreadable file). */                                  
+      26 +export function pingDatabase(db: Db): void {                   
+      27 +  db.prepare('SELECT 1').get();                                
+      28 +}                                                              
+
+● That diagnostic came from the moment between my two env.ts edits; the second
+  edit adds corsOrigins. Now the error hierarchy and middleware.
+
+● Write(server\src\common\errors.ts)
+  ⎿  Wrote 62 lines to server\src\common\errors.ts
+      1 // Domain errors. Services and repositories throw these and never
+         touch `res`; the error
+      2 // handler (middleware/error-handler.ts) is the only place that t
+        urns them into HTTP responses.
+      3 // Each class fixes its own status and code, so a throw site can'
+        t pick an inconsistent pair.
+      4 import type { ApiErrorDetail, ErrorCode, OrderStatus } from '@sma
+        rt-erp/shared';
+      5
+      6 export abstract class AppError extends Error {
+     … +56 lines (ctrl+o to expand)
+
+● Now the validation middleware:
+● Write(server\src\middleware\validate.ts)
+  ⎿  Wrote 94 lines to server\src\middleware\validate.ts
+       1 // Request validation at the edge, before any controller runs.
+       2 //
+       3 // Express 5 makes `req.query` a read-only getter, so parsed val
+         ues can't be written back onto
+       4 // the request. All parsed parts (params, query, body) go to `re
+         s.locals.validated` instead and
+       5 // `req.*` keeps the raw input. One place to read from means a c
+         ontroller never has to remember
+       6 // which parts were replaced and which weren't.
+       7 //
+     … +87 lines (ctrl+o to expand)
+
+● Next, the error handler, the 404 handler and the health router:
+
+● Write(server\src\middleware\error-handler.ts)
+  ⎿  Wrote 55 lines to server\src\middleware\error-handler.ts
+       1 // The last middleware in the pipeline and the only place that t
+         urns errors into responses.
+       2 // Express 5 forwards rejected promises from async handlers here
+          automatically, so services
+       3 // and controllers just throw.
+       4 import type { ErrorRequestHandler, Response } from 'express';
+       5 import type { ApiErrorBody } from '@smart-erp/shared';
+       6 import { AppError, PayloadTooLargeError, ValidationError } from
+         '../common/errors';
+       7
+     … +48 lines (ctrl+o to expand)
+
+● Write(server\src\middleware\not-found.ts)
+  ⎿  Wrote 10 lines to server\src\middleware\not-found.ts
+       1 import type { RequestHandler } from 'express';
+       2 import { NotFoundError } from '../common/errors';
+       3
+       4 /**
+       5  * Mounted after every router: anything reaching it matched no r
+         oute. Forwards to the error
+       6  * handler so unknown routes get the same `{ error }` body as ev
+         ery other failure.
+       7  */
+       8 export const notFound: RequestHandler = (req, _res, next) => {
+     … +2 lines (ctrl+o to expand)
+
+● Write(server\src\modules\health\health.routes.ts)
+  ⎿  Wrote 29 lines to server\src\modules\health\health.routes.ts
+       1 import { Router } from 'express';
+       2
+       3 export interface HealthDeps {
+       4   /** Throws when the database is unusable. Injected so this mod
+         ule never imports SQLite. */
+       5   checkDatabase: () => void;
+       6 }
+       7
+       8 /**
+       9  * Probe response for hosting platforms and uptime monitors. Its
+     … +21 lines (ctrl+o to expand)
+
+● Now the app factory, the composition root and the entry point:
+
+● Write(server\src\app.ts)
+  ⎿  Wrote 48 lines to server\src\app.ts
+       1 // Builds the Express app without listening. server.ts owns the
+         port and process lifecycle,
+       2 // so tests can hand this app straight to Supertest with an in-m
+         emory database.
+       3 import cors from 'cors';
+       4 import express, { type Express } from 'express';
+       5 import helmet from 'helmet';
+       6 import { errorHandler } from './middleware/error-handler';
+       7 import { notFound } from './middleware/not-found';
+       8 import { createHealthRouter } from './modules/health/health.rout
+     … +41 lines (~2 KB) (ctrl+o to expand)
+
+● Write(server\src\container.ts)
+  ⎿  Wrote 38 lines to server\src\container.ts
+       1 // Composition root: the one place that creates concrete objects
+          and connects them
+       2 // (repository → service → controller → router → app). Everythin
+         g else receives its
+       3 // dependencies as parameters and depends on interfaces, so swap
+         ping SQLite for another store,
+       4 // or a real repository for a fake in tests, only changes the wi
+         ring here.
+       5 //
+       6 // The database is opened (and migrated) by server.ts, not here:
+     … +33 lines (~1 KB) (ctrl+o to expand)
+
+● Write(server\src\server.ts)
+  ⎿  Wrote 102 lines to server\src\server.ts
+       1 // Entry point: npm run dev -w server
+       2 // Owns the process lifecycle (config, database, port, signals).
+          The app itself is built
+       3 // in app.ts and wired in container.ts.
+       4 import type { Server } from 'node:http';
+       5 import { loadEnv } from './config/env';
+       6 import { buildContainer } from './container';
+       7 import { openDatabase, type Db } from './db/connection';
+       8 import { runMigrations } from './db/migrate';
+       9
+     … +93 lines (ctrl+o to expand)
+
+● Everything is written. Next I'll run typecheck, lint and format, plus a
+  temporary file (deleted afterwards) that checks router.get(path, validate(s),
+  handler) compiles without casts.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck, lint and Prettier are green, and the type test confirms handlers
+  get fully typed validated data with no casts. I'm starting the server on a
+  throwaway database on port 3999 to exercise the endpoints next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All endpoints respond as planned, and X-Powered-By is gone. Next: a second
+  instance on the same port, an invalid CORS_ORIGIN, then I'll stop the test
+  server.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The app skeleton is built and working. Typecheck, lint and Prettier all pass,
+  and I ran the server against a throwaway database on port 3999 to check the
+  endpoints. Nothing is committed and I didn't touch git; your README edit is
+  untouched.
+
+  What I checked by running it
+
+  ┌─────────────┬───────────────────────────────────────────────────────────┐
+  │    Check    │                          Result                           │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ GET         │ 200 {"status":"ok"}, helmet headers present, no           │
+  │ /api/health │ X-Powered-By                                              │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ Unknown     │ 404 {"error":{"code":"NOT_FOUND","message":"Route GET     │
+  │ route       │ /api/nope not found"}}                                    │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ Malformed   │ 400 VALIDATION_ERROR, "Request body is not valid JSON"    │
+  │ JSON        │                                                           │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ Body over   │ 413 VALIDATION_ERROR                                      │
+  │ 100kb       │                                                           │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ CORS        │ http://localhost:5173 gets the allow header; another      │
+  │             │ origin doesn't                                            │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ Port        │                                                           │
+  │ already in  │ Logs EADDRINUSE and exits with code 1                     │
+  │ use         │                                                           │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │ Bad         │ Fails at startup and lists each bad entry                 │
+  │ CORS_ORIGIN │                                                           │
+  ├─────────────┼───────────────────────────────────────────────────────────┤
+  │             │ A temporary file (since deleted) confirmed                │
+  │ validate()  │ router.get(path, validate(s), handler) compiles without   │
+  │ typing      │ casts, and reading an unvalidated part like               │
+  │             │ res.locals.validated.query is a compile error             │
+  └─────────────┴───────────────────────────────────────────────────────────┘
+
+  Not tested yet:
+  - Graceful shutdown: on Windows I can't send a real Ctrl+C to a background
+    process, so I had to force-kill it. To check it, run npm run dev -w server,
+    press Ctrl+C, and you should see "Shutdown complete".
+  - tsx watch restarting after a file edit.
+  - The 503 from health when the database is unusable.
+
+  Where your order code goes. Both places are marked ORDERS MODULE:
+  - container.ts (server/src/container.ts): wire repository → service →
+    controller → router, then pass orderRouter to createApp.
+  - app.ts (server/src/app.ts): add orderRouter: Router to AppDeps and mount it
+    at /api/orders.
+
+  To validate a route, use validate(schemas) and type the handler as
+  ValidatedHandler<typeof schemas>. The usage example is at the top of
+  validate.ts (server/src/middleware/validate.ts).
+
+  Small differences from the plan:
+  - I dropped the separate closeIdleConnections() call in shutdown, because
+    server.close() already closes idle connections in Node 19 and later. There's
+    a comment saying so.
+  - My first npm i failed with an npm internal error. A plain npm install fixed
+    it, then helmet 8.3.0, cors 2.8.6 and @types/cors installed normally, which
+    also updated package-lock.json.
+
+  Recommendation (not done): express.json() can raise other client errors
+  besides the two we mapped, such as an unsupported charset or encoding (415).
+  These currently come back as 500. I'd map any parser error that has a 4xx
+  status to VALIDATION_ERROR with that status, but only if you agree. The
+  recommendations in the plan (tests, a root dev script, request logging, trust
+  proxy, a start script) also still apply.

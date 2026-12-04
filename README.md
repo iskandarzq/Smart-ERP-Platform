@@ -14,8 +14,8 @@ Dashboard for managers to efficiently supervise company production orders.
 | updated_at | TEXT (ISO timestamp) | set by the server on every change | Supports concurrency check in future improvements |
 
 ### Allowed status changes
-pending     → in_progress
-in_progress → pending | completed
+pending     → in_progress\
+in_progress → pending | completed\
 completed   → (none: terminal)
 
 ## Future improvements

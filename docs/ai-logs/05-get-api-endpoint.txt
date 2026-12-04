@@ -1,0 +1,568 @@
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> Implement GET /api/orders only (no POST, PATCH or auth). Plan first and wait
+  for my approval, the same as step 5.
+
+  Build it bottom-up, following docs/ARCHITECTURE_PLAN.md and the existing
+  patterns:
+
+  SqliteOrderRepository implementing the existing OrderRepository interface's
+  list method. Parameterized queries only. Pagination via LIMIT/OFFSET plus a
+  separate COUNT(*) that uses the same WHERE clause. Whatever filters
+  listOrdersQuerySchema defines become optional WHERE fragments. Sorting goes
+  through a whitelist map from sort key to column name, never interpolating
+  user input. Map snake_case rows to the shared camelCase Order type in one
+  function.
+  OrderService that depends on the OrderRepository interface, not the SQLite
+  class.
+  Controller typed with ValidatedHandler<typeof schemas> that reads
+  res.locals.validated.query.
+  createOrderRouter(controller) following the pattern of createHealthRouter,
+  using validate({ query: listOrdersQuerySchema }).
+  Fill in both ORDERS MODULE blocks: make orderRouter required in AppDeps and
+  wire it in container.ts.
+
+  Use only what's already in shared/. If something's missing (e.g. a paginated
+  response type), ask before adding it.
+
+  Verify with typecheck, lint and format, then curl (use curl.exe, I'm on
+  Windows): the default list, page 2, each filter, an invalid sort key, and
+  ?page=abc → 400.
+
+  When finished, give me a short explanation of each file: what it does and why
+  it's in that layer. I need to explain this in an interview.
+
+● I'll read the relevant files directly, starting with the plan doc and the
+  server layout.
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● The untracked sqlite-order.repository.ts from the snapshot is gone now, so
+  I'll start from scratch. Reading the server and shared sources.
+
+  Read 1 file, ran 3 shell commands (ctrl+o to expand)
+
+● Shared already exports PaginatedResponse, PaginationMeta and OrderDto, but
+  OrderDto needs priorityScore and priority-score.ts doesn't exist yet. I'm
+  checking the brief and README for the formula next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I've read everything the plan touches. Two decisions change what I write, so I
+  need your call on them before I finish the plan.
+
+● Answered Claude's questions:
+  ⎿  · shared/ has PaginatedResponse<T> and OrderDto, but OrderDto requires
+     `priorityScore`, and no calculatePriority exists yet. What should GET
+     /api/orders return for each row? → Order, no score (Recommended)
+     · `class SqliteOrderRepository implements OrderRepository` won't compile
+     unless all 4 methods exist (findMany, findById, create, updateStatus). This
+     step only needs findMany. How should I handle the other three? → Stub,
+     throw (Recommended)
+
+● Both answers settled. Before writing the plan, I'll check the better-sqlite3
+  typings and whether the dev database already has data.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The dev DB already holds the 10 seed orders (4 pending, 3 in_progress, 3
+  completed), so I won't reseed it. Writing the plan now.
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-69bd-implement
+     -get-replicated-lemon.md · /plan to edit
+     Plan: GET /api/orders (list only)
+
+     Context
+
+     The app skeleton is in place (step 5: errors, validate(), error handler,
+     createApp, container), and both files have a marked ORDERS MODULE
+     placeholder. This step adds the first real feature, a paginated, filterable
+     and sortable order list, built bottom-up: repository → service →
+     controller → router → wiring. There is no POST, no PATCH and no auth.
+
+     Decisions you confirmed:
+     - Response is PaginatedResponse<Order> (no priorityScore). Both types
+       already exist (shared/src/dto.ts, server/src/modules/orders/order.ts).
+       The score comes in a later step as an added field, so it won't break
+       anything.
+     - Repository: findMany is real. findById, create and updateStatus throw
+       Error('Not implemented') so the class still satisfies implements
+       OrderRepository.
+     - Nothing is added to shared/.
+
+     Existing pieces this step reuses:
+     - OrderRepository, OrderListOptions and OrderPage in
+       server/src/modules/orders/order.repository.ts. The interface method is
+       findMany, not list.
+     - listOrdersQuerySchema, ListOrdersQuery, OrderSortField, PaginatedResponse
+       and OrderStatus from @smart-erp/shared.
+     - validate(), ValidatedHandler and RequestSchemas in
+       server/src/middleware/validate.ts.
+     - Db from server/src/db/connection.ts.
+     - Indexes in 001_init.sql: (status, due_date, id) and (due_date, id).
+
+     Files
+
+     1. server/src/modules/orders/sqlite-order.repository.ts (new, database
+     layer)
+
+     - interface OrderRow holds the snake_case columns. status is typed
+       OrderStatus, which is safe because the table's CHECK constraint
+       guarantees the value.
+     - function toOrder(row: OrderRow): Order is the only snake_case → camelCase
+       mapping. It stays private to this file, so column names never leave the
+       SQLite adapter. (The architecture plan's order.mapper.ts will hold Order
+       → DTO mapping when priority arrives.)
+     - const ORDER_BY: Readonly<Record<OrderSortField, string>> is the
+       whitelist:
+       - dueDate → 'due_date ASC, id ASC'
+       - createdAt → 'created_at DESC, id DESC'
+
+       Because it is a Record keyed by the union, adding a new sort field to
+       shared/ fails to compile until it gets a column here. Only these constant
+       strings are ever interpolated, never user input.
+     - buildWhere(options) returns { sql, params }. Each optional filter adds a
+       fragment (status = @status) to a conditions[] array and its value to a
+       named-params object. The result is joined with AND, or '' when there are
+       no filters. Today status is the only filter the schema defines. Adding
+       another means one more if.
+     - class SqliteOrderRepository implements OrderRepository,
+       constructor(private readonly db: Db)
+       - async findMany(options) runs both queries inside
+         this.db.transaction(...)(), so the count and the page come from the
+         same snapshot even if another connection (e.g. db:seed) writes in
+         between:
+         - SELECT COUNT(*) AS total FROM orders ${where}
+         - SELECT id, product_name, ... FROM orders ${where} ORDER BY
+           ${ORDER_BY[sort]} LIMIT @limit OFFSET @offset
+
+           Both use the same where object, and the page query's params are {
+           ...where.params, limit, offset }.
+         - It returns { items: rows.map(toOrder), total }.
+       - The other three methods throw new Error('Not implemented: <method>
+         arrives with POST/PATCH'). That is a plain Error, so if one were
+         somehow reached it would surface as a 500 instead of a misleading 4xx.
+       - Typed via db.prepare<Params, OrderRow>() and db.prepare<Params, {
+         total: number }>(), so there are no casts on results.
+
+     2. server/src/modules/orders/order.service.ts (new, business layer)
+
+     - class OrderService, constructor(private readonly orders:
+       OrderRepository). It depends on the interface only (DIP), so unit tests
+       can pass a fake.
+     - async list(query: ListOrdersQuery): Promise<PaginatedResponse<Order>>
+       - Converts page to offset: offset = (query.page - 1) * query.limit. The
+         repository speaks limit/offset; "pages" are an API concept.
+       - Calls findMany({ status, sort, limit, offset }).
+       - Returns { data: items, meta: { page, limit, total } }.
+       - A page past the end returns data: [] with the real total (not a 404),
+         so the client can still render "page 3 of 1" correctly.
+     - No Express imports, and it doesn't touch req/res.
+
+     3. server/src/modules/orders/order.controller.ts (new, HTTP layer)
+
+     - export const listOrdersSchemas = { query: listOrdersQuerySchema }
+       satisfies RequestSchemas; This file defines the request schemas because
+       the handler's types come from them. The router imports the same const, so
+       the two can't drift.
+     - export interface OrderController { list: ValidatedHandler<typeof
+       listOrdersSchemas> }
+     - createOrderController(service: OrderService): OrderController. Its list
+       handler reads res.locals.validated.query (typed ListOrdersQuery), calls
+       service.list(query) and sends res.json(result). It needs no try/catch,
+       because Express 5 forwards rejected promises to errorHandler.
+
+     4. server/src/modules/orders/order.routes.ts (new, HTTP layer)
+
+     - createOrderRouter(controller: OrderController): Router follows the
+       createHealthRouter shape: router.get('/', validate(listOrdersSchemas),
+       controller.list).
+
+     5. server/src/app.ts (edit)
+
+     - import type { Router } from 'express' (merged into the existing express
+       import), and a required orderRouter: Router in AppDeps.
+     - Replace the ORDERS MODULE block with app.use('/api/orders',
+       deps.orderRouter);, plus a one-line comment that authenticate will be
+       inserted before it in the auth step.
+
+     6. server/src/container.ts (edit)
+
+     - Replace the ORDERS MODULE block with the four-line wiring:
+
+     new SqliteOrderRepository(db)
+       → new OrderService(repo)
+       → createOrderController(service)
+       → createOrderRouter(controller)
+     - Pass orderRouter to createApp.
+
+     Verification
+
+     1. npm run typecheck, npm run lint and npm run format:check all exit 0. If
+        formatting fails, run npm run format and re-check.
+     2. Start npm run dev -w server in the background. The dev DB already holds
+        the 10 seed orders (4 pending, 3 in_progress, 3 completed), so I won't
+        reseed and nothing gets wiped.
+     3. curl.exe -s -w "\n%{http_code}\n" against
+        http://localhost:3000/api/orders:
+
+     | Request                                 | Expected result
+                                                 |
+     |-----------------------------------------|--------------------------------
+     ---------------------------------------------|
+     | (no query)                              | 200, 10 rows sorted by dueDate
+     ascending, meta {page:1, limit:20, total:10} |
+     | ?limit=4&page=2                         | 200, rows 5–8, total 10
+                                                 |
+     | ?limit=4&page=4                         | 200, data: [], total 10
+                                                 |
+     | ?status=pending, in_progress, completed | 4, 3 and 3 rows
+                                                 |
+     | ?sort=createdAt                         | newest first
+                                                 |
+     | ?status=pending&sort=createdAt&limit=2  | the filters combine
+                                                 |
+     | ?sort=priority                          | 400 VALIDATION_ERROR
+                                                 |
+     | ?status=foo                             | 400
+                                                 |
+     | ?page=abc                               | 400
+                                                 |
+     | ?limit=101                              | 400
+                                                 |
+
+     4. Stop the server.
+
+     Recommendations (not implementing)
+
+     - Jest + Supertest integration tests for this endpoint against :memory:,
+       plus a service unit test with a fake repository.
+     - Migration 002: an index on (created_at, id). Right now sort=createdAt
+       scans the table and then sorts.
+     - seed.ts could switch to OrderRepository.create once it exists (as its own
+       comment says).
+
+● Plan approved. First I'll check how better-sqlite3 binds named params when a
+  query has no WHERE (an empty params object vs no args), since that decides how
+  the count query gets called.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Both cases bind fine, so one params object works for every query. Writing the
+  repository.
+
+● Write(server\src\modules\orders\sqlite-order.repository.ts)
+  ⎿  Wrote 120 lines to
+     server\src\modules\orders\sqlite-order.repository.ts
+       1 // SQLite implementation of OrderRepository. The only file that
+         knows the orders table's column
+       2 // names; everything above it works with the camelCase Order typ
+         e.
+       3 import type { OrderSortField, OrderStatus } from '@smart-erp/sha
+         red';
+       4 import type { Db } from '../../db/connection';
+       5 import type { Order } from './order';
+       6 import type { OrderListOptions, OrderPage, OrderRepository } fro
+         m './order.repository';
+     … +114 lines (ctrl+o to expand)
+
+● The plan promised no casts on results, but .get() returns Row | undefined, so
+  I'll swap the cast for a typed fallback.
+
+● Update(server\src\modules\orders\sqlite-order.repository.ts)
+  ⎿  Added 2 lines, removed 2 lines
+       94      // One read transaction, so the count and the page come fr
+           om the same snapshot even if
+       95      // another connection (e.g. the seed script) writes in bet
+           ween.
+       96      return this.db.transaction((): OrderPage => {
+       97 -      // COUNT(*) always returns exactly one row.             
+       98 -      const { total } = countStatement.get(where.params) as { 
+          -total: number };                                              
+       97 +      // COUNT(*) always returns exactly one row; `?? 0` only 
+          +satisfies get()'s `| undefined`.                              
+       98 +      const total = countStatement.get(where.params)?.total ??
+          + 0;                                                           
+       99        const rows = pageStatement.all({
+      100          ...where.params,
+      101          limit: options.limit,
+
+● Write(server\src\modules\orders\order.service.ts)
+  ⎿  Wrote 25 lines to server\src\modules\orders\order.service.ts
+       1 // Business layer for orders. Knows nothing about HTTP (no req/r
+         es) or SQL: it receives an
+       2 // OrderRepository interface, so unit tests can pass a fake and
+         the storage can change freely.
+       3 import type { ListOrdersQuery, PaginatedResponse } from '@smart-
+         erp/shared';
+       4 import type { Order } from './order';
+       5 import type { OrderRepository } from './order.repository';
+       6
+       7 export class OrderService {
+     … +18 lines (ctrl+o to expand)
+
+● Write(server\src\modules\orders\order.controller.ts)
+  ⎿  Wrote 25 lines to server\src\modules\orders\order.controller.ts
+       1 // HTTP layer for orders: turns validated request data into serv
+         ice calls and service results
+       2 // into responses. No business rules and no SQL; errors are thro
+         wn and Express 5 forwards
+       3 // rejected promises to errorHandler, so handlers need no try/ca
+         tch.
+       4 import { listOrdersQuerySchema } from '@smart-erp/shared';
+       5 import type { RequestSchemas, ValidatedHandler } from '../../mid
+         dleware/validate';
+       6 import type { OrderService } from './order.service';
+     … +19 lines (ctrl+o to expand)
+
+● Write(server\src\modules\orders\order.routes.ts)
+  ⎿  Wrote 12 lines to server\src\modules\orders\order.routes.ts
+      1 import { Router } from 'express';
+      2 import { validate } from '../../middleware/validate';
+      3 import { listOrdersSchemas, type OrderController } from './order.
+        controller';
+      4
+      5 /** Maps paths and methods to validation + controller handlers. M
+        ounted at /api/orders. */
+      6 export function createOrderRouter(controller: OrderController): R
+        outer {
+      7   const router = Router();
+     … +5 lines (ctrl+o to expand)
+
+● Now wiring both ORDERS MODULE blocks.
+
+  Read 2 files (ctrl+o to expand)
+
+● Update(server\src\app.ts)
+  ⎿  Added 1 line, removed 1 line
+      1  // Builds the Express app without listening. server.ts owns the 
+         port and process lifecycle,
+      2  // so tests can hand this app straight to Supertest with an in-m
+         emory database.
+      3  import cors from 'cors';
+      4 -import express, { type Express } from 'express';                
+      4 +import express, { type Express, type Router } from 'express';   
+      5  import helmet from 'helmet';
+      6  import { errorHandler } from './middleware/error-handler';
+      7  import { notFound } from './middleware/not-found';
+
+● Update(server\src\app.ts)  ⎿  Added 2 lines, removed 1 line
+      18    corsOrigins: readonly string[];
+      19    /** Throws when the database is unusable. */
+      20    checkDatabase: () => void;
+      21 -  // ORDERS MODULE: add `orderRouter: Router;` here (import typ
+         -e { Router } from 'express').                                  
+      21 +  /** Built in container.ts; app.ts only decides where it is mo
+         +unted. */                                                      
+      22 +  orderRouter: Router;                                         
+      23  }
+      24 
+      25  export function createApp(deps: AppDeps): Express {
+
+● Update(server\src\app.ts)
+  ⎿  Added 2 lines, removed 5 lines
+      35    // Public: probes must work without a token, so this stays ah
+          ead of any auth middleware.
+      36    app.use('/api/health', createHealthRouter({ checkDatabase: de
+          ps.checkDatabase }));
+      37 
+      38 -  // ───────────────── ORDERS MODULE: mount your router here ──
+         -───────────────                                                
+      39 -  // 1. Add `orderRouter: Router` to AppDeps above.            
+      40 -  // 2. app.use('/api/orders', deps.orderRouter);              
+      41 -  //    (the auth step will later insert `authenticate` before 
+         -deps.orderRouter)                                              
+      42 -  // ──────────────────────────────────────────────────────────
+         -────────────────                                               
+      38 +  // The auth step will insert `authenticate` before deps.order
+         +Router.                                                        
+      39 +  app.use('/api/orders', deps.orderRouter);                    
+      40 
+      41    // Must stay last: notFound catches unmatched routes, errorHa
+          ndler formats every error.
+      42    app.use(notFound);
+
+● Update(server\src\container.ts)
+  ⎿  Added 5 lines, removed 8 lines
+      20  }
+      21 
+      22  export function buildContainer({ env, db }: ContainerDeps): Con
+          tainer {
+      23 -  // ───────── ORDERS MODULE: wire repository → service → contr
+         -oller → router here ─────────                                  
+      24 -  // const orderRepository = new SqliteOrderRepository(db);    
+      25 -  // const orderService = ...(orderRepository);                
+      26 -  // const orderController = ...(orderService);                
+      27 -  // const orderRouter = ...(orderController);                 
+      28 -  // Then pass `orderRouter` to createApp below.               
+      29 -  // ──────────────────────────────────────────────────────────
+         -───────────────────────────────                                
+      23 +  const orderRepository = new SqliteOrderRepository(db);       
+      24 +  const orderService = new OrderService(orderRepository);      
+      25 +  const orderController = createOrderController(orderService); 
+      26 +  const orderRouter = createOrderRouter(orderController);      
+      27 
+      28    const app = createApp({
+      29      corsOrigins: env.corsOrigins,
+      30      checkDatabase: () => pingDatabase(db),
+      34 -    // orderRouter,                                            
+      31 +    orderRouter,                                               
+      32    });
+      33 
+      34    return { app };
+
+● Update(server\src\container.ts)
+  ⎿  Added 4 lines
+       9  import { createApp } from './app';
+      10  import type { Env } from './config/env';
+      11  import { pingDatabase, type Db } from './db/connection';
+      12 +import { createOrderController } from './modules/orders/order.c
+         +ontroller';                                                    
+      13 +import { createOrderRouter } from './modules/orders/order.route
+         +s';                                                            
+      14 +import { OrderService } from './modules/orders/order.service'; 
+      15 +import { SqliteOrderRepository } from './modules/orders/sqlite-
+         +order.repository';                                             
+      16 
+      17  export interface ContainerDeps {
+      18    env: Env;
+
+● Those diagnostics came from intermediate states between edits, and the full
+  checks will confirm they're gone. Running typecheck, lint and format check.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint pass. The format check flags 4 Markdown files I didn't
+  touch, so I'll confirm my files are clean and that those warnings were there
+  before this change.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Those Markdown warnings were already there at HEAD, and all server code passes
+  Prettier. I'll leave the docs alone and start the server.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Every case matches the plan. Stopping the server.
+
+● Stop Task
+  ⎿  npm run dev -w server · stopped
+
+● GET /api/orders now works: paging, the status filter, both sort orders and the
+  400 errors all check out with curl. Nothing is committed.
+
+  Checks
+
+  - Typecheck and lint: both pass.
+  - Format check: my code passes. The check as a whole still fails, but only on
+    4 Markdown files I didn't touch (CLAUDE.md, README.md,
+    docs/ARCHITECTURE_PLAN.md, docs/AI_USAGE_LOG.md). They fail the same way on
+    the last commit. I left them alone.
+  - curl.exe against the 10 seed orders already in the database (I didn't
+    reseed):
+
+  ┌───────────────────────────────────────────┬──────────────────────────────┐
+  │                  Request                  │            Result            │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │                                           │ 200, 10 rows sorted by due   │
+  │ no query                                  │ date, {page:1, limit:20,     │
+  │                                           │ total:10}                    │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │ ?limit=4&page=2                           │ 200, rows 5–8, total 10      │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │ ?limit=4&page=4                           │ 200, empty data, total still │
+  │                                           │  10                          │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │ ?status=pending / in_progress / completed │ 4 / 3 / 3 rows, each with    │
+  │                                           │ the matching total           │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │ ?sort=createdAt                           │ newest first                 │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │ ?status=pending&sort=createdAt&limit=2    │ the filters combine          │
+  │                                           │ correctly                    │
+  ├───────────────────────────────────────────┼──────────────────────────────┤
+  │ ?sort=priority, ?status=foo, ?page=abc,   │ 400 VALIDATION_ERROR, naming │
+  │ ?limit=101                                │  the bad field               │
+  └───────────────────────────────────────────┴──────────────────────────────┘
+
+  One change from the plan: for the count query I used .get(...)?.total ?? 0
+  instead of a type cast. COUNT(*) always returns one row, so the ?? 0 only
+  exists because better-sqlite3's type says the result might be missing.
+
+  What each file does, and why it sits in that layer
+
+  sqlite-order.repository.ts
+  (server/src/modules/orders/sqlite-order.repository.ts) — database layer
+  - This is the only file that knows the table's column names, so SQLite details
+    stay in one place.
+  - toOrder() is the single function that turns a snake_case row into the
+    camelCase Order.
+  - Sorting goes through a fixed list (ORDER_BY) that maps each allowed sort key
+    to a SQL ordering, so user input never ends up in the SQL text.
+    - Because that list is keyed by the sort-field type, adding a new sort field
+      in shared/ won't compile until it's added here too.
+    - Ties are broken by id, so pages stay stable.
+  - buildWhere() builds the WHERE clause once. The count query and the page
+    query both use it, so total always counts exactly the rows being paged
+    through.
+  - All values are passed as parameters (@status, @limit, @offset), never pasted
+    into the SQL.
+  - Both queries run in one read transaction, so the count and the rows can't
+    disagree if something writes in between.
+  - findById, create and updateStatus throw "not implemented" errors for now, as
+    agreed.
+
+  order.service.ts (server/src/modules/orders/order.service.ts) — business layer
+  - It depends only on the OrderRepository interface, never the SQLite class.
+    That makes it easy to unit test with a fake repository, and the database
+    could be swapped without touching it.
+  - It turns page into offset: pages are an API idea, while the repository works
+    in limit/offset.
+  - It has no Express and no SQL, so it would move unchanged into a separate
+    service.
+  - Asking for a page past the end returns an empty list with the real total
+    rather than an error, so the client can still draw its pager.
+
+  order.controller.ts (server/src/modules/orders/order.controller.ts) — HTTP
+  layer
+  - It reads already-validated input from res.locals.validated.query, calls the
+    service and sends the JSON.
+  - It needs no try/catch: Express 5 passes errors from async handlers to the
+    central error handler.
+  - It defines the validation schemas (listOrdersSchemas) because the handler's
+    types come from them. The router uses the same object, so the runtime check
+    and the compile-time types can't drift apart.
+
+  order.routes.ts (server/src/modules/orders/order.routes.ts) — HTTP layer
+  - It only says which URL runs which steps: GET / → validate(...) →
+    controller.list.
+  - It's built the same way as createHealthRouter, and receives its controller
+    rather than creating one.
+
+  app.ts (server/src/app.ts) — app assembly
+  - orderRouter is now a required part of AppDeps, and it's mounted at
+    /api/orders.
+  - app.ts decides where the router goes, not how it's built. A comment marks
+    where the login check goes in the auth step.
+
+  container.ts (server/src/container.ts) — wiring
+  - This is the one place that creates the concrete objects (repository →
+    service → controller → router) and connects them.
+  - Everything else receives its dependencies from here, so using a fake
+    repository or a different database only changes this file.
+
+  Recommended next (not done)
+
+  1. Jest + Supertest tests for this endpoint against an in-memory database,
+     plus a service unit test with a fake repository.
+  2. A migration adding an index on (created_at, id). Right now sort=createdAt
+     reads the whole table and then sorts it.
+  3. Friendlier error text for ?page=abc. It currently says "expected number,
+     received NaN"; a custom message in the shared schema would fix it.
