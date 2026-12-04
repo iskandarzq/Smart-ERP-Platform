@@ -35,7 +35,7 @@ Decisions confirmed with the user:
 4. **Priority score must be computed, not stored.** It depends on *days until the due date*, so a stored value goes stale every day. Make it a **pure function** `calculatePriority(order, now)`, with `now` passed as a parameter (no Clock abstraction), so it's deterministic in tests. Trade-off to document: sorting by priority across pages would need the formula in SQL (`julianday`). Decided: compute it in the service per row and don't offer `sort=priority` for now. Call it a rule-based heuristic in the docs rather than overselling it as "AI".
 5. **Depend on interfaces.** Define an `OrderRepository` interface with a `SqliteOrderRepository` implementation, and wire everything in one **composition root** (manual DI, no container library). This lets you swap SQLite for Postgres and pass a fake in tests (DIP).
 6. **App factory.** `createApp(deps)` builds the Express app without listening, and `server.ts` handles listening and graceful shutdown. Supertest can then hit the app with an in-memory `:memory:` DB.
-7. **IDs.** Prefer UUIDs (`crypto.randomUUID()`) over autoincrement integers. Services can generate them without coordinating with the DB, which suits the microservices story. Display a short form in the UI.
+7. **IDs.** Prefer UUIDs (`crypto.randomUUID()`) over autoincrement integers. The repository generates them (see the README data model); because they need no coordination with the DB, they suit the microservices story. Display a short form in the UI.
 8. **Dates.** Store due dates as ISO `YYYY-MM-DD` TEXT and validate them as real calendar dates. Document the assumption that a due date can't be in the past at creation, plus the timezone handling (date-only, no time).
 9. **Concurrency.** Two managers can toggle the same order at once. Recommend an `updated_at`/version check that returns 409 on conflict. List it as an improvement; don't implement it yet.
 10. **Config and security.** Validate env vars with Zod at startup (`JWT_SECRET`, `PORT`, `DB_PATH`, `CORS_ORIGIN`) and ship a `.env.example`. Add helmet, a CORS allow-list, and rate limiting on `/api/auth/login`. "HTTPS" in the diagram really means TLS at the hosting layer, and local development runs on HTTP.
@@ -84,12 +84,16 @@ Smart-ERP/
 │  │  ├─ container.ts        # composition root: db → repositories → services → controllers
 │  │  ├─ config/env.ts       # Zod-validated env
 │  │  ├─ db/
-│  │  │  ├─ connection.ts
+│  │  │  ├─ connection.ts             # openDatabase(): pragmas, WAL for file DBs
+│  │  │  ├─ migrate.ts                # runMigrations(db): applies pending .sql files
+│  │  │  ├─ migrations/001_init.sql   # orders + indexes (users table arrives in 002 with auth)
+│  │  │  └─ seed.ts                   # buildSeedOrders(now), seedOrders(db, now)
+│  │  ├─ scripts/                     # CLI entry points (npm run db:migrate / db:seed)
 │  │  │  ├─ migrate.ts
-│  │  │  ├─ migrations/001_init.sql   # orders, users, indexes
-│  │  │  └─ seed.ts                   # demo orders + manager user
+│  │  │  └─ seed.ts
 │  │  ├─ modules/
 │  │  │  ├─ orders/
+│  │  │  │  ├─ order.ts                     # domain type: OrderDto minus priorityScore
 │  │  │  │  ├─ order.routes.ts
 │  │  │  │  ├─ order.controller.ts
 │  │  │  │  ├─ order.service.ts
@@ -97,7 +101,7 @@ Smart-ERP/
 │  │  │  │  ├─ sqlite-order.repository.ts
 │  │  │  │  ├─ order.mapper.ts              # row ↔ domain ↔ DTO
 │  │  │  │  ├─ status-transition.ts         # domain rule using shared transitions map
-│  │  │  │  └─ priority-score.ts            # pure function, injected `now`
+│  │  │  │  └─ priority-score.ts            # pure function, `now` passed as a parameter
 │  │  │  └─ auth/
 │  │  │     ├─ auth.routes.ts  auth.controller.ts  auth.service.ts
 │  │  │     ├─ user.repository.ts  sqlite-user.repository.ts
