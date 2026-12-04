@@ -11,7 +11,10 @@ export interface OrderDto {
   status: OrderStatus;
   /** Calendar date `YYYY-MM-DD`, with no time or timezone. */
   dueDate: string;
-  /** Computed when read, from quantity and days until due. Never stored, because it changes daily. */
+  /**
+   * Integer 0–100, higher = more urgent; always 0 for completed orders. Computed when read,
+   * from quantity and days until due. Never stored, because it changes daily.
+   */
   priorityScore: number;
   /** ISO 8601 UTC timestamp. */
   createdAt: string;
