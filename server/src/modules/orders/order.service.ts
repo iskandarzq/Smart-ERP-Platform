@@ -1,14 +1,27 @@
 // Business layer for orders. Knows nothing about HTTP (no req/res) or SQL: it receives an
 // OrderRepository interface, so unit tests can pass a fake and the storage can change freely.
 import {
+  canTransitionStatus,
+  ORDER_STATUSES,
   toIsoDate,
   type CreateOrderInput,
   type ListOrdersQuery,
+  type OrderStatus,
   type PaginatedResponse,
+  type UpdateOrderStatusInput,
 } from '@smart-erp/shared';
-import { ValidationError } from '../../common/errors';
+import { InvalidStatusTransitionError, NotFoundError, ValidationError } from '../../common/errors';
 import type { Order } from './order';
 import type { OrderRepository } from './order.repository';
+
+/**
+ * The transition rule read backwards: every status an order may currently have for a move to
+ * `to` to be legal. Derived from canTransitionStatus, so shared/ stays the single source of the
+ * rule. Same-status moves (pending → pending) aren't in the map, so they are rejected too.
+ */
+function statusesAllowedToMoveTo(to: OrderStatus): OrderStatus[] {
+  return ORDER_STATUSES.filter((from) => canTransitionStatus(from, to));
+}
 
 export class OrderService {
   constructor(private readonly orders: OrderRepository) {}
@@ -46,5 +59,35 @@ export class OrderService {
     // can reach storage even if the schema stops rejecting unknown keys.
     const { productName, quantity, dueDate } = input;
     return this.orders.create({ productName, quantity, dueDate }, now);
+  }
+
+  /**
+   * Moves an order to a new status if the transition rules allow it.
+   *
+   * Write first, explain later: rather than read → check → write (where two requests could both
+   * pass the check against the same old status), the rule goes into one conditional UPDATE as the
+   * set of statuses the order must currently have. Only when that write matches nothing is the
+   * order read, to decide between 404 and 409. The happy path is a single query.
+   *
+   * Edge case: another write could land between the failed UPDATE and the follow-up read, so the
+   * `from` in the 409 message could be a moment out of date. The data itself is always correct.
+   */
+  async updateStatus(id: string, input: UpdateOrderStatusInput, now: Date): Promise<Order> {
+    const { status } = input;
+    const updated = await this.orders.updateStatus(
+      id,
+      status,
+      statusesAllowedToMoveTo(status),
+      now,
+    );
+    if (updated) {
+      return updated;
+    }
+
+    const current = await this.orders.findById(id);
+    if (!current) {
+      throw new NotFoundError(`Order ${id} not found`);
+    }
+    throw new InvalidStatusTransitionError(current.status, status);
   }
 }

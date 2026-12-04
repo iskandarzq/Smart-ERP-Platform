@@ -1,0 +1,669 @@
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\ai-logs\06-post-api-endpoint.txt in the IDE. This
+  may or may not be related to the current task.</ide_opened_file>
+
+> Implement PATCH for order status only (no auth or priority score). Plan first
+  and wait for my approval, the same as before.
+
+  Follow the contract in docs/ARCHITECTURE_PLAN.md §3 for the exact path and
+  body, and the transition rules in CLAUDE.md or the architecture plan. If the
+  allowed transitions aren't written down anywhere, list them as a decision for
+  me rather than inventing them.
+
+  Extend the existing order module files bottom-up:
+
+  Repository: replace the findById and updateStatus stubs. Parameterized SQL,
+  reuse toOrder, set updated_at from the now passed in, and return null when
+  the id doesn't exist.
+  Service: add the status change. Unknown id → NotFoundError (404). Transition
+  not allowed → InvalidStatusTransitionError (409). Otherwise update and return
+  the order. Take now as a parameter, like create.
+  Controller: a handler typed with ValidatedHandler that reads params and body
+  from res.locals.validated, responding 200 with the updated order. new Date()
+  is created here.
+  Router: validate({ params, body }) using the shared schemas.
+
+  Two things to address in the plan:
+
+  Race condition: two requests could read the same status and both pass the
+  check. Make the check-and-update atomic, for example a conditional UPDATE ...
+  WHERE id = @id AND status = @expectedStatus or a transaction, and explain
+  the choice.
+  Same-status changes (pending → pending): 409 or a no-op 200? List it as a
+  decision for me.
+
+  Use only what's already in shared/. If something's missing, ask before adding
+  it.
+
+  Verify with typecheck, lint and format, then curl.exe with JSON in temp
+  files: an allowed transition → 200 with the new status and a changed
+  updatedAt; then GET shows the change; a disallowed transition → 409
+  INVALID_STATUS_TRANSITION; an unknown but well-formed id → 404; a malformed
+  id → 400; an invalid status value → 400; an extra body key → 400. Tell me
+  which seed rows you changed, and remind me to reseed.
+
+  When finished, give me a short explanation of each changed file: what it does
+  and why it's in that layer. I need to explain this in an interview.
+
+● I'll start by reading the architecture plan and the existing order module.
+
+  Searched for 2 patterns, read 9 files (ctrl+o to expand)
+
+● Shared already has the schema, params validator and canTransitionStatus, and
+  the transition rules match in CLAUDE.md. I'm checking the seed data, the error
+  handler and plan §3 next. · summary
+
+  Read 5 files, listed 1 directory (ctrl+o to expand)
+
+● Before writing the plan I'm checking how the last step ran its curl checks, so
+  this one follows the same pattern.
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● The transition rules are already in CLAUDE.md and order-status.ts, and shared/
+  has the schemas and helpers this step needs. One decision is left for you.
+  · summary
+
+● Answered Claude's questions:
+  ⎿  · PATCH /api/orders/:id with the status the order already has (e.g. pending
+     → pending): what should it return? → 409 (Recommended)
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-39ee-implement
+     -patch-typed-hinton.md · /plan to edit
+     PATCH /api/orders/:id: change order status
+
+     Context
+
+     Managers need to move orders through their lifecycle. Contract
+     (ARCHITECTURE_PLAN §3, "API contract"):
+     PATCH /api/orders/:id, body { status } → 200 Order, 404 for an unknown id,
+     409 for an illegal move.
+     No auth and no priority score in this step.
+
+     Transition rules are already written down, so I won't invent any. They're
+     in CLAUDE.md and
+     shared/src/order-status.ts (ORDER_STATUS_TRANSITIONS, canTransitionStatus):
+     pending → in_progress; in_progress → pending | completed; completed is
+     terminal.
+
+     Decision (yours): a same-status request returns 409. pending → pending
+     isn't in the map, so
+     canTransitionStatus already rejects it. No special case.
+
+     Nothing new in shared/. I reuse updateOrderStatusSchema (strict: an extra
+     key → 400),
+     orderIdParamsSchema (UUID → 400 if malformed), canTransitionStatus,
+     ORDER_STATUSES and
+     OrderStatus. Errors use the existing NotFoundError and
+     InvalidStatusTransitionError from
+     server/src/common/errors.ts.
+
+     Race condition: one conditional UPDATE (compare-and-set)
+
+     The naive flow is read status → check rule → write. Two requests can both
+     read pending and both
+     pass the check. That can happen even inside one Node process: the
+     repository methods are async, so
+     another request can run between the await findById and the await
+     updateStatus.
+
+     Fix: the database checks the rule at the moment it writes, in one
+     statement:
+
+     UPDATE orders SET status = @status, updated_at = @updatedAt
+     WHERE id = @id AND status IN (SELECT value FROM
+     json_each(@expectedStatuses))
+     RETURNING <columns>
+
+     - The service still owns the rule. It turns it into data: expectedStatuses
+       = ORDER_STATUSES.filter(from => canTransitionStatus(from, status)),
+       meaning "the statuses this
+       order may currently be in for the move to be legal". The repository only
+       applies the filter it
+       receives and knows nothing about transitions.
+     - A single UPDATE is atomic in SQLite, so no other write can slip in
+       between the check and the
+       write.
+     - json_each binds the list as one parameter. The SQL text stays constant,
+       so it isn't built
+       from input, and each status value is still a bound parameter.
+     - If no row is returned: the service calls findById once to tell the two
+       cases apart.
+       - null → NotFoundError (404).
+       - Otherwise → InvalidStatusTransitionError(current.status, status) (409),
+         reporting the status
+         the order really has now.
+       - The happy path costs one query. The extra read happens only on failure.
+
+     Why not the alternatives:
+     - Read, check, then WHERE status = @expectedStatus: also atomic, but it
+       adds a third outcome:
+       the check passed and then the write missed because someone else changed
+       the order. That needs its
+       own handling (a retry, or a 409 whose message names a status the order no
+       longer has). The
+       single-statement version has no such outcome.
+     - db.transaction around read, check and write: better-sqlite3 transactions
+       must be
+       synchronous, so the service's async rule check would have to move into
+       the repository as a
+       callback. That mixes the layers.
+
+     Remaining edge case (documented in a comment): after a missed UPDATE, the
+     status read for the
+     409 message could in theory be changed again before the read. Only the
+     error message can be stale.
+     The data never is.
+
+     This is not ARCHITECTURE_PLAN §3.9, which stays a future improvement. §3.9
+     covers a client
+     overwriting a change it never saw (an updated_at or version sent by the
+     client). This step only
+     closes the server's check-then-write race.
+
+     Changes, bottom-up
+
+     1. server/src/modules/orders/order.repository.ts (interface): change the
+        signature to
+        updateStatus(id, status, expectedStatuses: readonly OrderStatus[], now):
+        Promise<Order | null>.
+        Update the doc comment: it sets updated_at to now only when the current
+        status is in
+        expectedStatuses, and resolves to null when there's no such id or the
+        status didn't match.
+        The interface comment still says business rules live in the service.
+     2. server/src/modules/orders/sqlite-order.repository.ts:
+        - findById(id): SELECT ${ORDER_COLUMNS} FROM orders WHERE id = @id, then
+          .get() → toOrder
+          or null.
+        - updateStatus(...): the conditional UPDATE ... RETURNING
+          ${ORDER_COLUMNS} above, with
+          updatedAt = now.toISOString() and expectedStatuses bound as
+          JSON.stringify(...).
+          No row → null. Reuses toOrder and ORDER_COLUMNS. Named parameters,
+          like create.
+        - Remove the "Not implemented" stubs and their comment.
+     3. server/src/modules/orders/order.service.ts: add updateStatus(id: string,
+        input: UpdateOrderStatusInput, now: Date): Promise<Order>.
+        - Compute expectedStatuses from canTransitionStatus (a small
+          module-level helper,
+          statusesAllowedToMoveTo(to), so the inversion is named and commented).
+        - Call the repository. If it returns an order, return it.
+        - Otherwise call findById: no order → NotFoundError(\Order ${id} not
+          found`); otherwise → InvalidStatusTransitionError(current.status,
+          input.status)`.
+        - Takes only status from input, by name, the same as create.
+     4. server/src/modules/orders/order.controller.ts:
+        - Add updateOrderStatusSchemas = { params: orderIdParamsSchema, body:
+          updateOrderStatusSchema } satisfies RequestSchemas.
+        - Add updateStatus: ValidatedHandler<typeof updateOrderStatusSchemas> to
+          OrderController.
+        - The handler reads { params, body } from res.locals.validated and
+          responds
+          res.json(await service.updateStatus(params.id, body, new Date())). 200
+          is the default.
+     5. server/src/modules/orders/order.routes.ts: add
+        router.patch('/:id', validate(updateOrderStatusSchemas),
+        controller.updateStatus).
+        One validate() validates params and body together, so a bad id and a bad
+        body are reported in
+        one 400.
+
+     No changes to container.ts, app.ts, errors.ts, error-handler.ts or shared/.
+
+     Verification
+
+     1. npm run typecheck, npm run lint, npm run format:check (run format if
+        needed).
+     2. Start npm run dev -w server in the background. GET /api/orders to get
+        the seed ids. JSON
+        bodies go in temp files in the scratchpad, sent with curl.exe -s -i -X
+        PATCH http://localhost:3000/api/orders/<id> -H "Content-Type:
+        application/json" --data-binary @file:
+
+     | #   | Request                                        | Expected
+                                             |
+     |-----|------------------------------------------------|-------------------
+     -----------------------------------------|
+     | a   | Stainless Bolt M8x40 (pending) → in_progress   | 200, status:
+     in_progress, updatedAt newer than before      |
+     | b   | GET /api/orders?status=in_progress             | Stainless Bolt is
+     listed with the new status               |
+     | c   | Steel Bracket A-12 (completed) → pending       | 409
+     INVALID_STATUS_TRANSITION, "from completed to pending" |
+     | c2  | Stainless Bolt (now in_progress) → in_progress | 409 (the
+     same-status decision)                             |
+     | d   | Random valid UUID                              | 404 NOT_FOUND
+                                             |
+     | e   | /api/orders/not-a-uuid                         | 400
+     VALIDATION_ERROR, path id                              |
+     | f   | { "status": "done" }                           | 400, path status
+                                             |
+     | g   | { "status": "in_progress", "extra": 1 }        | 400, unrecognised
+     key                                      |
+
+     3. Stop the dev server.
+
+     Seed rows changed: only Stainless Bolt M8x40 (pending → in_progress, with a
+     new updatedAt).
+     Every other request fails before writing anything. I'll remind you to
+     reseed with
+     npm run db:seed -w server.
+
+     Final deliverable
+
+     A short explanation of each changed file for the interview: what it does,
+     and why it belongs in
+     that layer.
+
+● Plan approved. I'm starting bottom-up with the repository interface.
+
+● Update(server\src\modules\orders\order.repository.ts)
+  ⎿  Added 14 lines, removed 2 lines
+      39    /** Generates a UUID, sets status to `pending` and both times
+          tamps to `now`. */
+      40    create(data: NewOrder, now: Date): Promise<Order>;
+      41 
+      42 -  /** Sets `updated_at` to `now`. Resolves to null when no orde
+         -r has this id. */                                              
+      43 -  updateStatus(id: string, status: OrderStatus, now: Date): Pro
+         -mise<Order | null>;                                            
+      42 +  /**                                                          
+      43 +   * Conditional write (compare-and-set): sets `status`, and `u
+         +pdated_at` to `now`, only if the                               
+      44 +   * order's current status is one of `expectedStatuses`. The c
+         +heck and the write are one atomic                              
+      45 +   * step, so two concurrent requests can't both pass a check m
+         +ade against the same old status.                               
+      46 +   *                                                           
+      47 +   * Resolves to null when no order has this id OR its status i
+         +sn't in `expectedStatuses`; the                                
+      48 +   * caller tells the two apart. Which statuses to expect is a 
+         +business rule the caller decides.                              
+      49 +   */                                                          
+      50 +  updateStatus(                                                
+      51 +    id: string,                                                
+      52 +    status: OrderStatus,                                       
+      53 +    expectedStatuses: readonly OrderStatus[],                  
+      54 +    now: Date,                                                 
+      55 +  ): Promise<Order | null>;                                    
+      56  }
+
+● Update(server\src\modules\orders\sqlite-order.repository.ts)
+  ⎿  Added 34 lines, removed 5 lines
+      134      return toOrder(row);
+      135    }
+      136 
+      137 -  // Not needed until PATCH. Plain Errors, so an accidental ca
+          -ll surfaces as a 500.                                         
+      138 -  async findById(): Promise<Order | null> {                   
+      139 -    throw new Error('Not implemented: findById arrives with PA
+          -TCH /api/orders/:id');                                        
+      137 +  async findById(id: string): Promise<Order | null> {         
+      138 +    const selectStatement = this.db.prepare<{ id: string }, Or
+          +derRow>(                                                      
+      139 +      `SELECT ${ORDER_COLUMNS} FROM orders WHERE id = @id`,   
+      140 +    );                                                        
+      141 +    const row = selectStatement.get({ id });                  
+      142 +    return row === undefined ? null : toOrder(row);           
+      143    }
+      144 
+      142 -  async updateStatus(): Promise<Order | null> {               
+      143 -    throw new Error('Not implemented: updateStatus arrives wit
+          -h PATCH /api/orders/:id');                                    
+      145 +  async updateStatus(                                         
+      146 +    id: string,                                               
+      147 +    status: OrderStatus,                                      
+      148 +    expectedStatuses: readonly OrderStatus[],                 
+      149 +    now: Date,                                                
+      150 +  ): Promise<Order | null> {                                  
+      151 +    // The status precondition sits in the WHERE clause, so SQ
+          +Lite checks it against the row as                             
+      152 +    // it is at write time: one atomic statement, with no gap 
+          +between check and write for another                           
+      153 +    // request to slip into. json_each() unpacks the list from
+          + a single bound JSON parameter, so                            
+      154 +    // the SQL text is constant whatever the list's length and
+          + no value is ever interpolated.                               
+      155 +    const updateStatement = this.db.prepare<                  
+      156 +      { id: string; status: OrderStatus; expectedStatuses: str
+          +ing; updatedAt: string },                                     
+      157 +      OrderRow                                                
+      158 +    >(                                                        
+      159 +      `UPDATE orders                                          
+      160 +       SET status = @status, updated_at = @updatedAt          
+      161 +       WHERE id = @id AND status IN (SELECT value FROM json_ea
+          +ch(@expectedStatuses))                                        
+      162 +       RETURNING ${ORDER_COLUMNS}`,                           
+      163 +    );                                                        
+      164 +                                                              
+      165 +    const row = updateStatement.get({                         
+      166 +      id,                                                     
+      167 +      status,                                                 
+      168 +      expectedStatuses: JSON.stringify(expectedStatuses),     
+      169 +      updatedAt: now.toISOString(),                           
+      170 +    });                                                       
+      171 +    // No row: the id doesn't exist or the status precondition
+          + failed. The caller decides which.                            
+      172 +    return row === undefined ? null : toOrder(row);           
+      173    }
+      174  }
+
+● Next, the service.
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 14 lines, removed 1 line
+       1  // Business layer for orders. Knows nothing about HTTP (no req/
+          res) or SQL: it receives an
+       2  // OrderRepository interface, so unit tests can pass a fake and
+           the storage can change freely.
+       3  import {
+       4 +  canTransitionStatus,                                         
+       5 +  ORDER_STATUSES,                                              
+       6    toIsoDate,
+       7    type CreateOrderInput,
+       8    type ListOrdersQuery,
+       9 +  type OrderStatus,                                            
+      10    type PaginatedResponse,
+      11 +  type UpdateOrderStatusInput,                                 
+      12  } from '@smart-erp/shared';
+       9 -import { ValidationError } from '../../common/errors';         
+      13 +import { InvalidStatusTransitionError, NotFoundError, Validatio
+         +nError } from '../../common/errors';                           
+      14  import type { Order } from './order';
+      15  import type { OrderRepository } from './order.repository';
+      16 
+      17 +/**                                                            
+      18 + * The transition rule read backwards: every status an order ma
+         +y currently have for a move to                                 
+      19 + * `to` to be legal. Derived from canTransitionStatus, so share
+         +d/ stays the single source of the                              
+      20 + * rule. Same-status moves (pending → pending) aren't in the ma
+         +p, so they are rejected too.                                   
+      21 + */                                                            
+      22 +function statusesAllowedToMoveTo(to: OrderStatus): OrderStatus[
+         +] {                                                            
+      23 +  return ORDER_STATUSES.filter((from) => canTransitionStatus(fr
+         +om, to));                                                      
+      24 +}                                                              
+      25 +                                                               
+      26  export class OrderService {
+      27    constructor(private readonly orders: OrderRepository) {}
+      28 
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 30 lines
+      60      const { productName, quantity, dueDate } = input;
+      61      return this.orders.create({ productName, quantity, dueDate
+          }, now);
+      62    }
+      63 +                                                               
+      64 +  /**                                                          
+      65 +   * Moves an order to a new status if the transition rules all
+         +ow it.                                                         
+      66 +   *                                                           
+      67 +   * Write first, explain later: rather than read → check → wri
+         +te (where two requests could both                              
+      68 +   * pass the check against the same old status), the rule goes
+         + into one conditional UPDATE as the                            
+      69 +   * set of statuses the order must currently have. Only when t
+         +hat write matches nothing is the                               
+      70 +   * order read, to decide between 404 and 409. The happy path 
+         +is a single query.                                             
+      71 +   *                                                           
+      72 +   * Edge case: another write could land between the failed UPD
+         +ATE and the follow-up read, so the                             
+      73 +   * `from` in the 409 message could be a moment out of date. T
+         +he data itself is always correct.                              
+      74 +   */                                                          
+      75 +  async updateStatus(id: string, input: UpdateOrderStatusInput,
+         + now: Date): Promise<Order> {                                  
+      76 +    const { status } = input;                                  
+      77 +    const updated = await this.orders.updateStatus(            
+      78 +      id,                                                      
+      79 +      status,                                                  
+      80 +      statusesAllowedToMoveTo(status),                         
+      81 +      now,                                                     
+      82 +    );                                                         
+      83 +    if (updated) {                                             
+      84 +      return updated;                                          
+      85 +    }                                                          
+      86 +                                                               
+      87 +    const current = await this.orders.findById(id);            
+      88 +    if (!current) {                                            
+      89 +      throw new NotFoundError(`Order ${id} not found`);        
+      90 +    }                                                          
+      91 +    throw new InvalidStatusTransitionError(current.status, stat
+         +us);                                                           
+      92 +  }                                                            
+      93  }
+
+● Those warnings came from between the two edits; the second edit uses all four
+  names, and the typecheck will confirm it. Next, the controller and the router.
+
+● Update(server\src\modules\orders\order.controller.ts)
+  ⎿  Added 6 lines, removed 1 line
+       1  // HTTP layer for orders: turns validated request data into ser
+          vice calls and service results
+       2  // into responses. No business rules and no SQL; errors are thr
+          own and Express 5 forwards
+       3  // rejected promises to errorHandler, so handlers need no try/c
+          atch.
+       4 -import { createOrderSchema, listOrdersQuerySchema } from '@smar
+         -t-erp/shared';                                                 
+       4 +import {                                                       
+       5 +  createOrderSchema,                                           
+       6 +  listOrdersQuerySchema,                                       
+       7 +  orderIdParamsSchema,                                         
+       8 +  updateOrderStatusSchema,                                     
+       9 +} from '@smart-erp/shared';                                    
+      10  import type { RequestSchemas, ValidatedHandler } from '../../mi
+          ddleware/validate';
+      11  import type { OrderService } from './order.service';
+      12 
+
+● Update(server\src\modules\orders\order.controller.ts)
+  ⎿  Added 5 lines
+      16   */
+      17  export const listOrdersSchemas = { query: listOrdersQuerySchema
+           } satisfies RequestSchemas;
+      18  export const createOrderSchemas = { body: createOrderSchema } s
+          atisfies RequestSchemas;
+      19 +export const updateOrderStatusSchemas = {                      
+      20 +  params: orderIdParamsSchema,                                 
+      21 +  body: updateOrderStatusSchema,                               
+      22 +} satisfies RequestSchemas;                                    
+      23 
+      24  export interface OrderController {
+      25    list: ValidatedHandler<typeof listOrdersSchemas>;
+      26    create: ValidatedHandler<typeof createOrderSchemas>;
+      27 +  updateStatus: ValidatedHandler<typeof updateOrderStatusSchema
+         +s>;                                                            
+      28  }
+      29 
+      30  export function createOrderController(service: OrderService): O
+          rderController {
+
+● Update(server\src\modules\orders\order.controller.ts)
+  ⎿  Added 6 lines
+      39        const { body } = res.locals.validated;
+      40        res.status(201).json(await service.create(body, new Date(
+          )));
+      41      },
+      42 +                                                               
+      43 +    // 200 is Express's default. 404/409 arrive as thrown domai
+         +n errors, mapped by errorHandler.                              
+      44 +    updateStatus: async (_req, res) => {                       
+      45 +      const { params, body } = res.locals.validated;           
+      46 +      res.json(await service.updateStatus(params.id, body, new 
+         +Date()));                                                      
+      47 +    },                                                         
+      48    };
+      49  }
+
+● Update(server\src\modules\orders\order.routes.ts)
+  ⎿  Added 6 lines, removed 1 line
+       1  import { Router } from 'express';
+       2  import { validate } from '../../middleware/validate';
+       3 -import { createOrderSchemas, listOrdersSchemas, type OrderContr
+         -oller } from './order.controller';                             
+       3 +import {                                                       
+       4 +  createOrderSchemas,                                          
+       5 +  listOrdersSchemas,                                           
+       6 +  updateOrderStatusSchemas,                                    
+       7 +  type OrderController,                                        
+       8 +} from './order.controller';                                   
+       9 
+      10  /** Maps paths and methods to validation + controller handlers.
+           Mounted at /api/orders. */
+      11  export function createOrderRouter(controller: OrderController):
+           Router {
+
+● Update(server\src\modules\orders\order.routes.ts)
+  ⎿  Added 2 lines
+      13 
+      14    router.get('/', validate(listOrdersSchemas), controller.list)
+          ;
+      15    router.post('/', validate(createOrderSchemas), controller.cre
+          ate);
+      16 +  // One validate() for params and body, so a bad id and a bad 
+         +body come back in one 400.                                     
+      17 +  router.patch('/:id', validate(updateOrderStatusSchemas), cont
+         +roller.updateStatus);                                          
+      18 
+      19    return router;
+      20  }
+
+● The diagnostics also came from between edits. Running the real checks now:
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint pass. The one formatting warning is in
+  docs/AI_USAGE_LOG.md, which I haven't touched, so I'll leave it alone. Next
+  I'm starting the dev server for the curl checks.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The server is up. docs/AI_USAGE_LOG.md shows as modified, but that's your
+  edit, not mine. Next, the seed ids:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Every check gave the expected result. Stopping the server:
+
+● Stop Task
+  ⎿  git status --short; npm run dev -w server · stopped
+
+● PATCH /api/orders/:id is in. Typecheck and lint pass, and all eight curl
+  checks gave the expected result. format:check flags only docs/AI_USAGE_LOG.md,
+  which you have uncommitted edits in; I didn't touch it. Nothing is committed
+  yet.
+
+  Verification
+
+  ┌─────┬────────────────────────────────────┬──────────────────────────────┐
+  │  #  │              Request               │            Result            │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │     │                                    │ 200, status: in_progress,    │
+  │ a   │ Stainless Bolt M8x40, pending →    │ updatedAt went from          │
+  │     │ in_progress                        │ 2026-12-01T14:11… to         │
+  │     │                                    │ 2026-12-04T14:23:53.365Z     │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │     │                                    │ Stainless Bolt appears in    │
+  │ b   │ GET ?status=in_progress            │ the list with the new        │
+  │     │                                    │ updatedAt                    │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │     │                                    │ 409                          │
+  │ c   │ Steel Bracket A-12, completed →    │ INVALID_STATUS_TRANSITION,   │
+  │     │ pending                            │ "Cannot change status from   │
+  │     │                                    │ completed to pending"        │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │ c2  │ Stainless Bolt, in_progress →      │ 409, as you decided for      │
+  │     │ in_progress                        │ same-status changes          │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │ d   │ Unknown but valid UUID             │ 404 NOT_FOUND                │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │ e   │ /api/orders/not-a-uuid             │ 400, path id                 │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │ f   │ {"status":"done"}                  │ 400, path status             │
+  ├─────┼────────────────────────────────────┼──────────────────────────────┤
+  │ g   │ {"status":"in_progress","extra":1} │ 400, "Unrecognized key:      │
+  │     │                                    │ "extra""                     │
+  └─────┴────────────────────────────────────┴──────────────────────────────┘
+
+  Seed rows changed: only Stainless Bolt M8x40, which is now in_progress with a
+  new updatedAt. None of the other requests saved anything. Reminder: run npm
+  run db:seed -w server to reset.
+
+  Changed files (for the interview)
+
+  order.repository.ts (server/src/modules/orders/order.repository.ts):
+  repository interface (database layer contract)
+  - The updateStatus signature now has expectedStatuses: the method only writes
+    if the order's current status is in that list, and returns null if the id
+    doesn't exist or the status didn't match.
+  - It belongs here because this interface is the only contract the service has
+    with storage, so the database could be swapped (or faked in tests) without
+    touching the service.
+  - The repository decides how to write safely. Which statuses are allowed is
+    the service's business.
+
+  sqlite-order.repository.ts
+  (server/src/modules/orders/sqlite-order.repository.ts): SQLite implementation
+  (database layer)
+  - findById is a parameterized SELECT … WHERE id = @id, mapped through toOrder.
+  - updateStatus is a single conditional UPDATE … WHERE id = @id AND status IN
+    (SELECT value FROM json_each(@expectedStatuses)) RETURNING …. It sets
+    updated_at from the now passed in.
+  - This is the race-condition fix. SQLite checks the status at the moment it
+    writes, in one atomic statement, so two requests can't both pass a check
+    against the same old status.
+  - json_each binds the whole list as one parameter, so the SQL text never
+    changes and no value is ever pasted into it.
+  - It's the only file that knows column names and SQL.
+
+  order.service.ts (server/src/modules/orders/order.service.ts): business layer
+  - statusesAllowedToMoveTo(to) turns the shared rule around: it lists every
+    status from which a move to to is legal, using canTransitionStatus. The rule
+    still has exactly one source, in shared/.
+  - updateStatus writes first. Only if the write matched nothing does it read
+    the order, to choose between NotFoundError (404) and
+    InvalidStatusTransitionError (409). A successful update costs one query.
+  - It belongs here because the transition rule and the choice of error are
+    business logic. The service has no HTTP or SQL in it, and it takes now as a
+    parameter so tests are deterministic.
+
+  order.controller.ts (server/src/modules/orders/order.controller.ts): HTTP
+  layer
+  - updateOrderStatusSchemas pairs the shared params schema and body schema. The
+    handler is typed with ValidatedHandler from those same schemas, so the
+    runtime check and the compile-time types can't drift apart.
+  - The handler reads params.id and body from res.locals.validated, creates new
+    Date() (the HTTP edge is the only place the real clock is read) and
+    responds 200.
+  - It has no try/catch: Express 5 forwards thrown domain errors to
+    errorHandler, which maps them to status codes.
+
+  order.routes.ts (server/src/modules/orders/order.routes.ts): routing
+  - router.patch('/:id', validate(updateOrderStatusSchemas),
+    controller.updateStatus).
+  - One validate() checks params and body together, so a bad id and a bad body
+    are reported in the same 400.
+  - It only maps the method and path to the validation and controller pipeline.
+
+  Recommended improvements (not implemented)
+
+  - Jest coverage for this endpoint: service unit tests with a fake repository
+    (404, 409, same-status), and a Supertest integration test that fires two
+    concurrent PATCHes at one order and expects one 200 and one 409. That test
+    would prove the atomicity claim, which curl can't show reliably.
+  - Clearer messages for lost races: a CONFLICT error code in shared/, so a 409
+    caused by another user changing the order first can read differently from an
+    illegal move. It would need your approval, because it changes shared/.
+  - ARCHITECTURE_PLAN §3.9 stays open: detecting a stale client view (the client
+    sends updatedAt or a version number) is a separate improvement from the
+    race fixed here.
