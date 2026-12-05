@@ -1,0 +1,1527 @@
+> Part 1 is committed. Keep the last-page fallback and UNEXPECTED_ERROR. Go
+  ahead with Part 2 as written in my original prompt: plan first and wait for
+  my approval.
+
+  One small addition: when the proxy returns 502, 503 or 504, show "The API
+  server isn't responding. Is it running?" instead of the generic HTTP message.
+  Reviewers who forget to start the server will see a helpful message.
+
+  Skip concurrently. I'll document the two-terminal setup in the README.
+
+● Before I write the Part 2 plan, there's one decision that affects shared/ and
+  server/, so it's yours to make:
+
+● Answered Claude's questions:
+  ⎿  · The "due date not in the past" rule currently lives only in the server's
+     OrderService, not in shared/'s createOrderSchema. In your manual test
+     (quantity -5 and a past date), client-side validation stops at the quantity
+     error and never sends the request, so the past-date error only appears
+     after quantity is fixed. How should the client handle the past-date rule? →
+     Shared helper (Recommended)
+
+● Shared helper it is. Writing the Part 2 plan.
+
+● Updated plan
+  ⎿  /plan to preview  ⎿  Error: The user doesn't want to proceed with this tool use. The tool use
+     was rejected (eg. if it was a file edit, the new_string was NOT written to
+     the file). The user provided the following reason for the rejection:
+     Approved, with these changes:
+
+     1. Fix verification step 3: the server can't return both errors in one 400.
+     validate() rejects quantity -5 before the service runs, so expect only
+     path "quantity". Add a separate check: a valid quantity with a past date →
+     400 with path "dueDate". Don't change server behaviour to make the check
+     pass. The client showing both errors at once is the point of the shared
+     helper.
+     2. An empty quantity field: v-model.number gives "" for an empty number
+     input. Make sure the user sees a readable message like "Quantity is
+     required", not Zod's default type error. Tell me how you handled it.
+     3. Confirm the caption "sorted by due date, earliest first" matches the
+     server's default sort for GET /api/orders.
+
+     Skip all four recommendations for now. I'll add them to the README as
+     future work.
+
+● Checking the repository's ORDER BY to confirm point 3:
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Confirmed: listOrdersQuerySchema defaults sort to 'dueDate', the repository
+  maps that to due_date ASC, id ASC, and the store never sends sort. Updating
+  the plan with your three changes:
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-a815-build-the
+     -curious-teacup.md · /plan to edit
+     Client Part 2: dashboard components
+
+     Context
+
+     Part 1 (Vite + Pinia setup, http.ts, orders.api.ts, the orders store, and a
+     temporary list in App.vue) is committed. Part 2 replaces the temporary
+     list with the real dashboard:
+     - an accessible order table with status actions;
+     - a validated create form;
+     - a live status region;
+     - pagination and a status filter;
+     - a responsive, keyboard-usable layout in plain CSS.
+
+     It also includes three agreed additions:
+     - a friendlier 502/503/504 message;
+     - a shared "due date not in the past" helper (your choice: shared helper);
+     - the Part 1 decisions kept as they are (last-page fallback,
+       UNEXPECTED_ERROR).
+
+     No new dependencies and no vue-router.
+
+     Changes outside client/ (approved: shared helper)
+
+     - shared/src/order.schemas.ts: add DUE_DATE_PAST_MESSAGE = 'Due date cannot
+       be in the past' and isDueDateInPast(dueDate: string, now: Date): boolean
+       (dueDate < toIsoDate(now), comparing UTC calendar dates). The doc
+       comment moves over from the service. It stays outside createOrderSchema
+       so the schema remains deterministic, as the existing comment there
+       explains.
+     - server/src/modules/orders/order.service.ts: create() uses isDueDateInPast
+       and DUE_DATE_PAST_MESSAGE instead of its inline comparison. Behaviour is
+       unchanged, and the toIsoDate import goes away if nothing else uses it.
+
+     Client changes
+
+     src/api/http.ts: gateway errors
+
+     In toApiError, the server's JSON error body still wins when it's present.
+     Otherwise, status 502, 503 or 504 → ApiError(status, 'NETWORK_ERROR', "The
+     API server isn't responding. Is it running?"). I'm reusing NETWORK_ERROR
+     rather than adding a new code: from the client's side both cases mean "the
+     API couldn't be reached, try again later", and callers handle them the same
+     way. Its doc comment is updated: status 0 means no response at all, and
+     502/503/504 means a proxy reported that the API is down.
+
+     New files
+
+     File: src/styles/main.css
+     Layer / role: Global base: colour tokens (AA contrast), body and
+       typography, :focus-visible outline (3px, offset, never removed),
+       .visually-hidden, base button, input and select styles, and a skip
+       link. Imported once in main.ts. Component specifics use <style
+       scoped>.
+     ────────────────────────────────────────
+     File: src/utils/order-display.ts
+     Layer / role: Presentation helpers. ORDER_STATUS_LABELS:
+       Record<OrderStatus, string> (display labels live in the client, per
+       CLAUDE.md). formatDueDate(iso) uses Intl.DateTimeFormat('en-GB', {
+       dateStyle: 'medium', timeZone: 'UTC' }); timeZone: 'UTC' is required,
+       otherwise anyone west of UTC sees the due date a day early.
+       formatQuantity uses toLocaleString.
+     ────────────────────────────────────────
+     File: src/utils/field-errors.ts
+     Layer / role: toFieldErrors(details, fields) → { fieldErrors:
+       Partial<Record<F, string>>, otherErrors: string[] }, keeping the
+       first message per field. Client-side Zod issues (mapped to { path,
+       message } the way the server's validate.ts does it) and server
+       details both go through this one function, so both show up in the
+       same place.
+     ────────────────────────────────────────
+     File: src/stores/status-message.ts
+     Layer / role: Small Pinia store holding message: { id, kind: 'success'
+       | 'error', text } | null, with showSuccess and showError. Why a store
+       and not events: the status buttons sit two levels down inside the
+       table, so bubbling events through OrderTable to App would just be
+       plumbing. The orders store does not call it: it stays data-only, and
+       the component that triggered an action decides what to announce. id
+       increments on every message, so repeating the same text still gets
+       announced (see StatusMessage).
+     ────────────────────────────────────────
+     File: src/composables/useOrderStatusChange.ts
+     Layer / role: Status-change workflow: pendingIds (a reactive Set),
+       isPending(id) and changeStatus(order, target). It calls
+       store.updateStatus (which already refetches, including on 404/409)
+       and announces the result. The 409 message is written in the client,
+       using the display labels: "Steel Bolt couldn't be marked as
+       completed: its status was changed elsewhere. The list has been
+       refreshed." The server's own text uses raw codes ("from completed to
+       pending"). A 404 says the order no longer exists. Anything else shows
+       err.message.
+     ────────────────────────────────────────
+     File: src/components/ui/StatusMessage.vue
+     Layer / role: Prop message. The container <div role="status"
+       aria-live="polite" aria-atomic="true"> is always in the DOM (screen
+       readers ignore live regions that appear together with their content).
+       The text inside is keyed by message.id, so it re-renders and gets
+       announced again even when the text repeats. Errors show a visible
+       "Error:" prefix, so meaning doesn't rely on colour alone. No
+       auto-dismiss: messages that disappear on a timer are an accessibility
+       problem (WCAG 2.2.1).
+     ────────────────────────────────────────
+     File: src/components/ui/PaginationControls.vue
+     Layer / role: Props page, totalPages. Emits change(page). Uses <nav
+       aria-label="Pagination"> with Previous and Next buttons (disabled at
+       the ends) and the text "Page X of Y". Presentational: the store's
+       setPage does the clamping.
+     ────────────────────────────────────────
+     File: src/components/orders/OrderStatusFilter.vue
+     Layer / role: v-model of OrderStatus | undefined. A <label for> plus a
+       <select> with "All statuses" and the three labels. App wires it to
+       store.setStatusFilter, which resets to page 1.
+     ────────────────────────────────────────
+     File: src/components/orders/OrderStatusButton.vue
+     Layer / role: Props order, disabled. Emits change(target). Renders one
+       button per entry in ORDER_STATUS_TRANSITIONS[order.status], imported
+       from shared/ with no copy of the rules. Completed rows get an empty
+       array, so no buttons: the cell shows a muted "—" plus visually hidden
+       text "No status changes available". Each button has type="button" and
+       aria-label="Mark {productName} as {label lowercased}". Its visible
+       text is the target label ("→ Completed"; the arrow is aria-hidden).
+       The visible words appear inside the accessible name, which meets WCAG
+       2.5.3 Label in Name, so speech-input users can say "click Completed".
+       disabled disables every button in the row while that order's request
+       is pending. That covers "the button is disabled while its request is
+       pending", and also stops a click on the sibling button racing it into
+       a 409. The name stays singular, as you gave it; it renders 0–2
+       buttons.
+     ────────────────────────────────────────
+     File: src/components/orders/OrderTable.vue
+     Layer / role: Props orders, loading, hasLoaded, emptyText. A <table>
+       with a <caption> ("Production orders, sorted by due date, earliest
+       first") and <th scope="col"> for Product, Quantity, Due date, Status,
+       Priority score (0–100), and Actions. Priority is shown only, not
+       sortable. Rows are keyed by order.id, with data-order-id. Status is a
+       text badge. The due date uses <time datetime>. States: before the
+       first load, a "Loading orders…" row. While refetching, the existing
+       rows stay with aria-busy="true" and are visibly dimmed. With no rows,
+       a single colspan row shows emptyText. Wrapper: <div
+       class="table-scroll" role="region" aria-labelledby="{caption id}"
+       tabindex="0"> with overflow-x: auto. The focusable region lets
+       keyboard users scroll it, as required by the axe rule
+       scrollable-region-focusable. Focus management: after a status change,
+       the changed button is often removed (completed has none, and
+       in_progress → pending swaps the buttons), which would drop focus to
+       <body>. After nextTick, focus goes to the row's first button, or, if
+       the row has none or has left the page, to the scroll region. This
+       only happens if focus was actually lost (document.activeElement ===
+       body), so it never pulls focus away from where the user has moved
+       since.
+     ────────────────────────────────────────
+     File: src/components/orders/OrderForm.vue
+     Layer / role: Section "New order". Inputs: product name (text,
+       maxlength), quantity (type="number", v-model.number, min=1, step=1,
+       inputmode="numeric"), and due date (type="date", min = toIsoDate(new
+       Date()), i.e. the UTC date the server uses, with a hint "Today or
+       later (UTC)"). Every field has a <label for>, and ids come from Vue
+       3.5's useId(). novalidate turns off the browser's own validation
+       popups, so the shared schema is the one source of the error messages.
+       The min/max attributes stay, because they still shape the date picker
+       and the number spinner. Submit: run
+       createOrderSchema.safeParse(form), then, if the date's format is
+       valid, isDueDateInPast. All errors appear at once (quantity -5 and a
+       past date both show), and focus moves to the first invalid field. If
+       everything is valid: submitting = true (button disabled), await
+       store.createOrder(parsed.data) (the trimmed values Zod returns). On
+       success: reset the fields, clear the errors, and announce "Created
+       order for {name}." On an ApiError: put details through toFieldErrors
+       → field messages. Anything left over (or none at all, e.g. a network
+       error) → statusMessage.showError. Each field's error is a <p id>
+       under the input, which gets aria-invalid="true" and aria-describedby
+       = hint id + error id. Both attributes are removed when the field is
+       valid.
+
+     Changed files
+
+     - src/App.vue (replaces the temporary list): the dashboard container and
+       the one component that wires the orders store to the display components.
+       Layout: skip link "Skip to orders" → <header><h1> → StatusMessage →
+       <section aria-labelledby> "New order" (OrderForm) → <section id="orders">
+       "Orders". The orders section holds a toolbar (filter and pagination,
+       wrapping onto a second line on narrow screens), the list-load error (if
+       any) with a Retry button, and the OrderTable. onMounted → fetchOrders().
+       Rule of thumb: display components take props and emit events; components
+       that start a request (the form, the status-change composable) handle its
+       whole lifecycle: pending, errors and focus.
+     - src/main.ts: imports ./styles/main.css.
+
+     Layout decisions
+
+     - 375px: the table scrolls horizontally inside its wrapper (the table has
+       min-width ≈ 44rem, and the page itself never scrolls sideways). Why not
+       stacked cards: the README already lists the card layout as a future
+       improvement, and a real <table> keeps its row and column header
+       relationships for screen readers at every width. Cards would need either
+       a second markup or CSS display: block on table elements, which strips the
+       table semantics in some browsers.
+     - Mobile-first, single column. Form fields stack below about 40rem and sit
+       in a row above it. Controls are at least 2.5rem tall (above WCAG 2.5.8's
+       24px minimum). Only native <button>, <input> and <select> elements, so
+       keyboard support comes for free. Visible :focus-visible everywhere.
+
+     Verification
+
+     1. npm run typecheck, npm run lint, npm run format:check (AI_USAGE_LOG.md
+        is your file, so I'll leave it alone), and npm run build -w client.
+     2. Two terminals with npm run dev -w server and -w client. Reseed first, so
+        we start from the 10 known rows.
+     3. What I can verify here (no browser available): each flow through the
+        Vite proxy with curl.exe:
+        - a valid POST;
+        - quantity -5 and a past date → 400 with only path: "quantity".
+          validate() rejects the body before the service runs, so the server
+          can't report both, and server behaviour stays as it is. Showing both
+          errors at once is the client's job, via the shared helper;
+        - a valid quantity and a past date → 400 with path: "dueDate" and
+          DUE_DATE_PAST_MESSAGE. This confirms the service refactor didn't
+          change behaviour;
+        - PATCH pending → in_progress → pending, and in_progress → completed;
+        - completed → pending → 409;
+        - filter plus page queries;
+        - 502 with Express stopped.
+     4. Browser checklist for you:
+        - a valid order appears in the table and is announced;
+        - -5 and a past date show both field errors, and focus lands on
+          quantity;
+        - every allowed status change works, and focus stays in the row;
+        - completed rows show no buttons;
+        - a 409, by opening two tabs, completing an order in one and clicking
+          "Pending" on the stale row in the other;
+        - filter "Pending" on page 2 returns to page 1;
+        - Previous/Next with a filter applied;
+        - stopping the server shows "The API server isn't responding. Is it
+          running?";
+        - 375px in devtools;
+        - Tab through everything without a mouse.
+     5. I'll list exactly which seed rows the checks changed, so you can reseed.
+
+     At the end I'll also give the per-file explanations and the trace of "Mark
+     as completed" from the click to SQLite and back.
+
+     Review answers (added after first review)
+
+     Empty quantity (and empty due date): readable "required" messages
+
+     <input type="number"> reports value === '' both when the field is empty and
+     when it holds unparseable text (e.g. "-" or "1e"). v-model.number passes
+     that '' through unchanged. The shared schema would then answer with its
+     type message, "Quantity must be a number". That isn't Zod's built-in
+     default, but it's still the wrong message for an empty field. <input
+     type="date"> behaves the same way (a half-typed date reports ''), and the
+     schema's message for it, "Due date must be a valid date in YYYY-MM-DD
+     format", reads badly for an empty field.
+
+     Handling, client-only in OrderForm, with no shared/ change:
+     - After the schema and the past-date check run, a small REQUIRED_FIELDS
+       pass looks at the raw form value and the input's validity.badInput
+       (through a template ref):
+       - '' and not badInput → "Quantity is required" / "Due date is required";
+       - '' with badInput → "Enter a whole number" / "Enter a complete date".
+     - These replace the schema's message for that field. Other schema messages
+       (≤ 0, decimals, > 1,000,000, invalid date) are untouched.
+     - Product name needs nothing extra: the schema's trim + min(1) already says
+       "Product name is required".
+     - The required messages are client-only on purpose. The server never
+       receives '', because the client blocks it, and the API's type message is
+       right for API callers.
+
+     Caption "sorted by due date, earliest first": confirmed
+
+     - listOrdersQuerySchema defaults sort to 'dueDate' (order.schemas.ts
+       (shared/src/order.schemas.ts)).
+     - The repository maps that to ORDER BY due_date ASC, id ASC
+       (sqlite-order.repository.ts:41
+       (server/src/modules/orders/sqlite-order.repository.ts#L41)). id is a
+       tiebreaker, so rows that share a date stay in a stable order across
+       pages.
+     - The store doesn't send sort, so the default applies.
+
+     To keep the caption true even if the server default ever changes,
+     fetchOrders will send sort: 'dueDate' explicitly. That's a one-line store
+     change.
+
+     Recommendations
+
+     None this round. You're moving the earlier four to the README's future-work
+     list.
+
+● Plan approved. Starting with the shared helper and the service refactor.
+
+  Read 2 files (ctrl+o to expand)
+
+● Update(shared\src\order.schemas.ts)
+  ⎿  Added 1 line
+      1  import { z } from 'zod';
+      2 +import { toIsoDate } from './iso-date';                         
+      3  import { ORDER_STATUSES } from './order-status';
+      4 
+      5  export const PRODUCT_NAME_MAX_LENGTH = 120;
+
+● Update(shared\src\order.schemas.ts)
+  ⎿  Added 14 lines
+      46    dueDate: z.iso.date('Due date must be a valid date in YYYY-MM
+          -DD format'),
+      47  });
+      48 
+      49 +export const DUE_DATE_PAST_MESSAGE = 'Due date cannot be in the
+         + past';                                                        
+      50 +                                                               
+      51 +/**                                                            
+      52 + * The "not in the past" rule for new orders, kept out of creat
+         +eOrderSchema because it depends on                             
+      53 + * the current date; callers pass `now` so the result stays det
+         +erministic. The server enforces it,                            
+      54 + * and the client runs it before sending so every field error s
+         +hows at once.                                                  
+      55 + *                                                             
+      56 + * Today counts as valid. Plain string comparison is safe becau
+         +se zero-padded YYYY-MM-DD sorts in                             
+      57 + * date order; "today" is the UTC date, as everywhere else in t
+         +he app.                                                        
+      58 + */                                                            
+      59 +export function isDueDateInPast(dueDate: string, now: Date): bo
+         +olean {                                                        
+      60 +  return dueDate < toIsoDate(now);                             
+      61 +}                                                              
+      62 +                                                               
+      63  export const updateOrderStatusSchema = z.strictObject({
+      64    status: orderStatusSchema,
+      65  });
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 2 lines, removed 1 line
+       2  // OrderRepository interface, so unit tests can pass a fake and
+           the storage can change freely.
+       3  import {
+       4    canTransitionStatus,
+       5 +  DUE_DATE_PAST_MESSAGE,                                       
+       6 +  isDueDateInPast,                                             
+       7    ORDER_STATUSES,
+       6 -  toIsoDate,                                                   
+       8    type CreateOrderInput,
+       9    type ListOrdersQuery,
+      10    type OrderDto,
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(server\src\modules\orders\order.service.ts)
+  ⎿  Added 5 lines, removed 5 lines
+      51     * Creates an order from client input. The client only suppli
+          es product, quantity and due
+      52     * date; the repository assigns id, `pending` status and time
+          stamps from `now`.
+      53     *
+      54 -   * "Not in the past" lives here rather than in the shared sch
+         -ema because it depends on the                                  
+      55 -   * current date. Today counts as valid. Plain string comparis
+         -on is safe because zero-padded                                 
+      56 -   * YYYY-MM-DD sorts in date order; "today" is the UTC date, a
+         -s everywhere else in the app.                                  
+      54 +   * "Not in the past" is enforced here rather than in the shar
+         +ed schema because it depends on                                
+      55 +   * the current date. The rule itself (isDueDateInPast) lives 
+         +in shared/, so the client form                                 
+      56 +   * checks exactly the same thing before sending.             
+      57     */
+      58    async create(input: CreateOrderInput, now: Date): Promise<Ord
+          erDto> {
+      59 -    if (input.dueDate < toIsoDate(now)) {                      
+      60 -      throw new ValidationError([{ path: 'dueDate', message: 'D
+         -ue date cannot be in the past' }]);                            
+      59 +    if (isDueDateInPast(input.dueDate, now)) {                 
+      60 +      throw new ValidationError([{ path: 'dueDate', message: DU
+         +E_DATE_PAST_MESSAGE }]);                                       
+      61      }
+      62 
+      63      // Copy the allowed fields by name instead of passing `inpu
+          t` through, so nothing else
+
+● Those diagnostics are from the in-between state; typecheck will confirm. Next,
+  the gateway message in http.ts. I'm re-reading it first in case anything
+  changed when you committed:
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(client\src\api\http.ts)
+  ⎿  Added 8 lines
+       9  /**
+      10   * Failures detected in the browser, which the server never sen
+          ds. Kept out of shared/'s
+      11   * ErrorCode so the API contract doesn't claim the server can r
+          eturn them.
+      12 + *                                                             
+      13 + * - NETWORK_ERROR: the API couldn't be reached. Status 0 means
+         + no response arrived at all;                                   
+      14 + *   502/503/504 means a proxy in front of the API (Vite in dev
+         +elopment) answered for it.                                     
+      15 + * - INVALID_RESPONSE: a response arrived but isn't the server'
+         +s JSON.                                                        
+      16 + * - UNEXPECTED_ERROR: a client-side bug, not a server reply.  
+      17   */
+      18  export type ClientErrorCode = 'NETWORK_ERROR' | 'INVALID_RESPON
+          SE' | 'UNEXPECTED_ERROR';
+      19 
+      20 +/** Statuses a gateway or proxy sends when the API behind it is
+         + down or not answering. */                                     
+      21 +const GATEWAY_ERROR_STATUSES: ReadonlySet<number> = new Set([50
+         +2, 503, 504]);                                                 
+      22 +                                                               
+      23  export class ApiError extends Error {
+      24    constructor(
+      25      /** HTTP status, or 0 when no HTTP response arrived. */
+
+● Update(client\src\api\http.ts)
+  ⎿  Added 8 lines
+       96      const { code, message, details = [] } = body.error;
+       97      return new ApiError(response.status, code, message, detail
+           s);
+       98    }
+       99 +  // Most often: Express isn't running and Vite's proxy answer
+          +s 502 on its behalf.                                          
+      100 +  if (GATEWAY_ERROR_STATUSES.has(response.status)) {          
+      101 +    return new ApiError(                                      
+      102 +      response.status,                                        
+      103 +      'NETWORK_ERROR',                                        
+      104 +      "The API server isn't responding. Is it running?",      
+      105 +    );                                                        
+      106 +  }                                                           
+      107    return new ApiError(
+      108      response.status,
+      109      'INVALID_RESPONSE',
+
+  Read 1 file (ctrl+o to expand)
+
+● Now pinning the sort in the store:
+
+● Update(client\src\stores\orders.ts)
+  ⎿  Added 1 line
+      54          page: page.value,
+      55          limit: limit.value,
+      56          status: statusFilter.value,
+      57 +        sort: LIST_SORT,                                       
+      58        });
+      59        if (requestId !== latestRequestId) {
+      60          return; // A newer request was started; its result wins
+          .
+
+● Update(client\src\stores\orders.ts)
+  ⎿  Added 1 line
+       5    PAGE_LIMIT_DEFAULT,
+       6    type CreateOrderInput,
+       7    type OrderDto,
+       8 +  type OrderSortField,                                         
+       9    type OrderStatus,
+      10    type PaginationMeta,
+      11  } from '@smart-erp/shared';
+
+● Update(client\src\stores\orders.ts)
+  ⎿  Added 6 lines
+      14  import { ApiError, asApiError } from '../api/http';
+      15  import * as ordersApi from '../api/orders.api';
+      16 
+      17 +/**                                                            
+      18 + * Sent explicitly rather than relying on the server's default,
+         + so the table caption                                          
+      19 + * ("sorted by due date, earliest first") stays true even if th
+         +at default changes.                                            
+      20 + */                                                            
+      21 +const LIST_SORT: OrderSortField = 'dueDate';                   
+      22 +                                                               
+      23  /** 409: the order's status changed under us. 404: it no longer
+           exists. Either way the row is stale. */
+      24  function isStaleRowError(error: unknown): boolean {
+      25    return error instanceof ApiError && (error.status === 404 ||
+          error.status === 409);
+
+● Next, the utilities, the status-message store and the composable:
+
+● Write(client\src\utils\order-display.ts)
+  ⎿  Wrote 25 lines to client\src\utils\order-display.ts
+      1 // How orders are shown to people. The API sends codes (`in_progr
+        ess`) and ISO dates; turning them
+      2 // into labels and readable dates is a presentation concern, so i
+        t lives in the client only.
+      3 import type { OrderStatus } from '@smart-erp/shared';
+      4
+      5 export const ORDER_STATUS_LABELS: Readonly<Record<OrderStatus, st
+        ring>> = {
+      6   pending: 'Pending',
+      7   in_progress: 'In progress',
+     … +18 lines (ctrl+o to expand)
+
+● Write(client\src\utils\field-errors.ts)  ⎿  Wrote 42 lines to client\src\utils\field-errors.ts
+       1 // Turns field-level problems into one message per form field. C
+         lient-side Zod issues and the
+       2 // server's `details` both arrive as { path, message } lists, so
+          both go through this one function
+       3 // and end up in the same place on the form.
+       4 import type { ApiErrorDetail } from '@smart-erp/shared';
+       5 import type { z } from 'zod';
+       6
+       7 export type FieldErrors<F extends string> = Partial<Record<F, st
+         ring>>;
+     … +35 lines (ctrl+o to expand)
+
+● Write(client\src\stores\status-message.ts)
+  ⎿  Wrote 34 lines to client\src\stores\status-message.ts
+       1 // The one success/error message shown in the app's live region
+         (StatusMessage.vue). A store rather
+       2 // than emitted events because the components that report result
+         s sit at different depths (the
+       3 // form, and status buttons inside the table). The orders store
+         never calls this: it stays
+       4 // data-only, and the component that started an action decides w
+         hat to announce.
+       5 import { defineStore } from 'pinia';
+       6 import { ref } from 'vue';
+     … +28 lines (ctrl+o to expand)
+
+● Write(client\src\composables\useOrderStatusChange.ts)
+  ⎿  Wrote 54 lines to client\src\composables\useOrderStatusChange.ts
+      1 // The status-change workflow for the table's buttons: track whic
+        h orders have a request in
+      2 // flight, call the store, and announce the outcome. Kept out of
+        OrderTable so the table only
+      3 // renders and manages focus.
+      4 import type { OrderDto, OrderStatus } from '@smart-erp/shared';
+      5 import { reactive } from 'vue';
+      6 import { asApiError, type ApiError } from '../api/http';
+      7 import { useOrdersStore } from '../stores/orders';
+      8 import { useStatusMessageStore } from '../stores/status-message';
+     … +46 lines (ctrl+o to expand)
+
+● field-errors.ts imports a type from zod, but zod isn't a declared client
+  dependency. I'll replace that with a structural type so nothing undeclared is
+  imported:
+
+● Update(client\src\utils\field-errors.ts)
+  ⎿  Added 8 lines, removed 1 line
+       2  // server's `details` both arrive as { path, message } lists, s
+          o both go through this one function
+       3  // and end up in the same place on the form.
+       4  import type { ApiErrorDetail } from '@smart-erp/shared';
+       5 -import type { z } from 'zod';                                  
+       5 
+       6 +/**                                                            
+       7 + * The part of a ZodError this module reads. Typed structurally
+         + so the client doesn't import zod                              
+       8 + * directly: zod is a dependency of shared/, not of the client.
+       9 + */                                                            
+      10 +interface IssueList {                                          
+      11 +  issues: readonly { path: readonly PropertyKey[]; message: str
+         +ing }[];                                                       
+      12 +}                                                              
+      13 +                                                               
+      14  export type FieldErrors<F extends string> = Partial<Record<F, s
+          tring>>;
+      15 
+      16  export interface SortedErrors<F extends string> {
+
+● Update(client\src\utils\field-errors.ts)
+  ⎿  Added 1 line, removed 1 line
+      21  }
+      22 
+      23  /** Same mapping as the server's validate.ts: a dot-joined path
+           such as "quantity". */
+      24 -export function zodIssuesToDetails(error: z.ZodError): ApiError
+         -Detail[] {                                                     
+      24 +export function zodIssuesToDetails(error: IssueList): ApiErrorD
+         +etail[] {                                                      
+      25    return error.issues.map((issue) => ({
+      26      path: issue.path.map(String).join('.'),
+      27      message: issue.message,
+
+● Now the global stylesheet:
+
+● Write(client\src\styles\main.css)
+  ⎿  Wrote 170 lines to client\src\styles\main.css
+       1 /* Global base styles. Component-specific rules live in each com
+         ponent's <style scoped>. */
+       2
+       3 :root {
+       4   /* Every text colour below is AA contrast (≥ 4.5:1) on --color
+         -surface and --color-bg. */
+       5   --color-bg: #f4f6f8;
+       6   --color-surface: #ffffff;
+       7   --color-text: #1b1f24;
+       8   --color-text-muted: #4f5966;
+     … +162 lines (ctrl+o to expand)
+
+● Update(client\src\main.ts)
+  ⎿  Added 1 line
+      1  import { createPinia } from 'pinia';
+      2  import { createApp } from 'vue';
+      3  import App from './App.vue';
+      4 +import './styles/main.css';                                     
+      5 
+      6  createApp(App).use(createPinia()).mount('#app');
+
+● A correction on my own stylesheet: amber (#f59e0b) on white is only about
+  2.1:1, which is below the 3:1 that WCAG 1.4.11 requires for focus indicators.
+  I'm switching to a dark ring:
+
+● Update(client\src\styles\main.css)
+  ⎿  Added 3 lines, removed 1 line
+      14    --color-danger-bg: #fdecea;
+      15    --color-success: #146c2e;
+      16    --color-success-bg: #e6f4ea;
+      17 -  --color-focus: #f59e0b;                                      
+      17 +  /* Non-text contrast (WCAG 1.4.11) needs ≥ 3:1 against neighb
+         +ours; near-black clears it easily on                           
+      18 +     the white and grey backgrounds the outline sits on (thanks
+         + to outline-offset). */                                        
+      19 +  --color-focus: #111827;                                      
+      20 
+      21    --radius: 0.375rem;
+      22    --space-1: 0.25rem;
+
+● Update(client\src\styles\main.css)
+  ⎿  Added 2 lines, removed 1 line
+      54    margin: 0;
+      55  }
+      56 
+      57 -/* Keyboard focus is always visible; the amber ring stands out 
+         -on white, grey and blue. */                                    
+      57 +/* Keyboard focus is always visible. The offset puts the ring o
+         +n the page background, not on the                              
+      58 +   control's own fill, so it contrasts with blue primary button
+         +s too. */                                                      
+      59  :focus-visible {
+      60    outline: 3px solid var(--color-focus);
+      61    outline-offset: 2px;
+
+● Now the components, starting with the small presentational ones. I'm renaming
+  the store's StatusMessage type to StatusMessageItem so it doesn't clash with
+  the component of the same name:
+
+● Update(client\src\stores\status-message.ts)
+  ⎿  Added 1 line, removed 1 line
+       7 
+       8  export type StatusMessageKind = 'success' | 'error';
+       9 
+      10 -export interface StatusMessage {                               
+      10 +export interface StatusMessageItem {                           
+      11    /** Changes on every message, so the same text shown twice is
+           still announced again. */
+      12    id: number;
+      13    kind: StatusMessageKind;
+
+● Update(client\src\stores\status-message.ts)
+  ⎿  Added 1 line, removed 1 line
+      15  }
+      16 
+      17  export const useStatusMessageStore = defineStore('statusMessage
+          ', () => {
+      18 -  const message = ref<StatusMessage | null>(null);             
+      18 +  const message = ref<StatusMessageItem | null>(null);         
+      19    let nextId = 0;
+      20 
+      21    function show(kind: StatusMessageKind, text: string): void {
+
+● Write(client\src\components\ui\StatusMessage.vue)
+  ⎿  Wrote 46 lines to client\src\components\ui\StatusMessage.vue
+       1 <script setup lang="ts">
+       2 // The app's single announcement area for action results (order
+         created, status changed, errors).
+       3 // Presentational: App passes the current message from the statu
+         s-message store.
+       4 import type { StatusMessageItem } from '../../stores/status-mess
+         age';
+       5
+       6 defineProps<{ message: StatusMessageItem | null }>();
+       7 </script>
+     … +39 lines (ctrl+o to expand)
+
+● Write(client\src\components\ui\PaginationControls.vue)
+  ⎿  Wrote 62 lines to client\src\components\ui\PaginationControls.vue
+       1 <script setup lang="ts">
+       2 // Previous / Next with "Page X of Y". Presentational: emits the
+          requested page and leaves
+       3 // clamping and fetching to the orders store.
+       4 import { nextTick, useTemplateRef } from 'vue';
+       5
+       6 const props = defineProps<{ page: number; totalPages: number }>(
+         );
+       7 const emit = defineEmits<{ change: [page: number] }>();
+       8
+     … +54 lines (ctrl+o to expand)
+
+● Write(client\src\components\orders\OrderStatusFilter.vue)
+  ⎿  Wrote 38 lines to client\src\components\orders\OrderStatusFilter.vue
+      1 <script setup lang="ts">
+      2 // Labelled status <select>. `undefined` means "all statuses". Us
+        ed with v-model; the parent
+      3 // decides what a change does (the store resets to page 1 and ref
+        etches).
+      4 import { ORDER_STATUSES, type OrderStatus } from '@smart-erp/shar
+        ed';
+      5 import { computed, useId } from 'vue';
+      6 import { ORDER_STATUS_LABELS } from '../../utils/order-display';
+      7
+     … +31 lines (ctrl+o to expand)
+
+● Write(client\src\components\orders\OrderStatusButton.vue)
+  ⎿  Wrote 59 lines to client\src\components\orders\OrderStatusButton.vue
+       1 <script setup lang="ts">
+       2 // Status actions for one order: one button per transition allow
+         ed from its current status.
+       3 // The rules come from shared/ (ORDER_STATUS_TRANSITIONS), the s
+         ame map the server enforces, so
+       4 // the UI can never offer a move the API would reject. Emits the
+          chosen status; the request
+       5 // itself is handled by the parent (OrderTable via useOrderStatu
+         sChange).
+       6 import { ORDER_STATUS_TRANSITIONS, type OrderDto, type OrderStat
+     … +54 lines (~2 KB) (ctrl+o to expand)
+
+● Now OrderTable and OrderForm:
+
+● Write(client\src\components\orders\OrderTable.vue)
+  ⎿  Wrote 179 lines to client\src\components\orders\OrderTable.vue
+       1 <script setup lang="ts">
+       2 // The orders table. It renders the rows it is given, and wires
+         each row's status buttons to the
+       3 // status-change workflow, restoring keyboard focus afterwards.
+         It never fetches the list itself.
+       4 import type { OrderDto, OrderStatus } from '@smart-erp/shared';
+       5 import { nextTick, useId, useTemplateRef } from 'vue';
+       6 import { useOrderStatusChange } from '../../composables/useOrder
+         StatusChange';
+       7 import { formatDueDate, formatQuantity, ORDER_STATUS_LABELS } fr
+     … +173 lines (~5 KB) (ctrl+o to expand)
+
+● Write(client\src\components\orders\OrderForm.vue)
+  ⎿  Wrote 278 lines to client\src\components\orders\OrderForm.vue
+       1 <script setup lang="ts">
+       2 // Create-order form. Validates with the same shared schema and
+         past-date rule the server uses, so
+       3 // most mistakes are caught before a request is sent; anything t
+         he server still rejects comes back
+       4 // as field details and is shown in exactly the same places.
+       5 import {
+       6   createOrderSchema,
+       7   DUE_DATE_PAST_MESSAGE,
+       8   isDueDateInPast,
+     … +270 lines (ctrl+o to expand)
+
+● Fixing a type issue I can see in validate(): the {} branch widens the union.
+  Then App.vue:
+
+● Update(client\src\components\orders\OrderForm.vue)  ⎿  Added 1 line, removed 1 line
+      92  /** Every check runs, so all problems show at once (e.g. quanti
+          ty -5 and a past date together). */
+      93  function validate(): ValidationResult {
+      94    const parsed = createOrderSchema.safeParse({ ...values });
+      95 -  const fieldErrors = parsed.success                           
+      95 +  const fieldErrors: FieldErrors<Field> = parsed.success       
+      96      ? {}
+      97      : toFieldErrors(zodIssuesToDetails(parsed.error), FIELDS).f
+          ieldErrors;
+      98 
+
+● Write(client\src\App.vue)
+  ⎿  Added 127 lines, removed 18 lines
+        1  <script setup lang="ts">
+        2 -// TEMPORARY (Part 1): a bare list that proves orders flow SQL
+          -ite → API → store → page.                                     
+        3 -// Part 2 replaces it with OrderTable, OrderForm and the other
+          - components.                                                  
+        4 -import { onMounted } from 'vue';                              
+        2 +// The dashboard page and the one place that connects the orde
+          +rs store to the display components:                           
+        3 +// it reads list state from the store and turns component even
+          +ts into store actions. Display                                
+        4 +// components take props and emit events; the components that 
+          +start a request (the form, the                                
+        5 +// table's status buttons) own that request's pending state, e
+          +rrors and focus.                                              
+        6 +import { computed, onMounted } from 'vue';                    
+        7 +import OrderForm from './components/orders/OrderForm.vue';    
+        8 +import OrderStatusFilter from './components/orders/OrderStatus
+          +Filter.vue';                                                  
+        9 +import OrderTable from './components/orders/OrderTable.vue';  
+       10 +import PaginationControls from './components/ui/PaginationCont
+          +rols.vue';                                                    
+       11 +import StatusMessage from './components/ui/StatusMessage.vue';
+       12  import { useOrdersStore } from './stores/orders';
+       13 +import { useStatusMessageStore } from './stores/status-message
+          +';                                                            
+       14 +import { ORDER_STATUS_LABELS } from './utils/order-display';  
+       15 
+        7 -const store = useOrdersStore();                               
+       16 +const orders = useOrdersStore();                              
+       17 +const statusMessage = useStatusMessageStore();                
+       18 
+       19 +/** What the table shows instead of rows when there are none. 
+          +*/                                                            
+       20 +const placeholder = computed(() => {                          
+       21 +  if (orders.loading) {                                       
+       22 +    return 'Loading orders…';                                 
+       23 +  }                                                           
+       24 +  if (!orders.meta) {                                         
+       25 +    return 'Orders could not be loaded.';                     
+       26 +  }                                                           
+       27 +  return orders.statusFilter                                  
+       28 +    ? `No ${ORDER_STATUS_LABELS[orders.statusFilter].toLowerCa
+          +se()} orders.`                                                
+       29 +    : 'No orders yet. Create one with the form above.';       
+       30 +});                                                           
+       31 +                                                              
+       32  onMounted(() => {
+       10 -  void store.fetchOrders();                                   
+       33 +  void orders.fetchOrders();                                  
+       34  });
+       35  </script>
+       36 
+       37  <template>
+       15 -  <main>                                                      
+       16 -    <h1>Production orders</h1>                                
+       17 -    <p v-if="store.loading">Loading…</p>                      
+       18 -    <p v-if="store.error" role="alert">{{ store.error.message 
+          -}} ({{ store.error.code }})</p>                               
+       19 -    <p v-if="store.meta">                                     
+       20 -      {{ store.meta.total }} orders · page {{ store.page }} of
+          - {{ store.totalPages }}                                       
+       21 -    </p>                                                      
+       22 -    <ul>                                                      
+       23 -      <li v-for="order in store.orders" :key="order.id">      
+       24 -        {{ order.productName }} · {{ order.status }} · priorit
+          -y {{ order.priorityScore }}                                   
+       25 -      </li>                                                   
+       26 -    </ul>                                                     
+       27 -  </main>                                                     
+       38 +  <a class="skip-link" href="#orders">Skip to orders</a>      
+       39 +                                                              
+       40 +  <div class="app">                                           
+       41 +    <header class="app__header">                              
+       42 +      <h1>Production orders</h1>                              
+       43 +    </header>                                                 
+       44 +                                                              
+       45 +    <StatusMessage :message="statusMessage.message" />        
+       46 +                                                              
+       47 +    <main class="app__main">                                  
+       48 +      <section class="panel" aria-labelledby="new-order-headin
+          +g">                                                           
+       49 +        <h2 id="new-order-heading">New order</h2>             
+       50 +        <OrderForm />                                         
+       51 +      </section>                                              
+       52 +                                                              
+       53 +      <section id="orders" class="panel" aria-labelledby="orde
+          +rs-heading" tabindex="-1">                                    
+       54 +        <h2 id="orders-heading">Orders</h2>                   
+       55 +                                                              
+       56 +        <div class="toolbar">                                 
+       57 +          <OrderStatusFilter                                  
+       58 +            :model-value="orders.statusFilter"                
+       59 +            @update:model-value="orders.setStatusFilter"      
+       60 +          />                                                  
+       61 +          <PaginationControls                                 
+       62 +            :page="orders.page"                               
+       63 +            :total-pages="orders.totalPages"                  
+       64 +            @change="orders.setPage"                          
+       65 +          />                                                  
+       66 +        </div>                                                
+       67 +                                                              
+       68 +        <!-- Always rendered so a load failure is announced wh
+          +en it appears. -->                                            
+       69 +        <div aria-live="polite">                              
+       70 +          <div v-if="orders.error" class="load-error">        
+       71 +            <p>                                               
+       72 +              <strong>Couldn't load orders:</strong> {{ orders
+          +.error.message }}                                             
+       73 +            </p>                                              
+       74 +            <button type="button" class="btn btn-small" @click
+          +="orders.fetchOrders()">                                      
+       75 +              Retry                                           
+       76 +            </button>                                         
+       77 +          </div>                                              
+       78 +        </div>                                                
+       79 +                                                              
+       80 +        <OrderTable :orders="orders.orders" :busy="orders.load
+          +ing" :placeholder="placeholder" />                            
+       81 +      </section>                                              
+       82 +    </main>                                                   
+       83 +  </div>                                                      
+       84  </template>
+       85 +                                                              
+       86 +<style scoped>                                                
+       87 +.app {                                                        
+       88 +  max-width: 72rem;                                           
+       89 +  margin: 0 auto;                                             
+       90 +  padding: var(--space-4);                                    
+       91 +  display: grid;                                              
+       92 +  gap: var(--space-4);                                        
+       93 +}                                                             
+       94 +                                                              
+       95 +.app__header h1 {                                             
+       96 +  font-size: 1.5rem;                                          
+       97 +}                                                             
+       98 +                                                              
+       99 +.app__main {                                                  
+      100 +  display: grid;                                              
+      101 +  gap: var(--space-4);                                        
+      102 +}                                                             
+      103 +                                                              
+      104 +/* Keep the skip-link target outline-free: it only receives fo
+          +cus programmatically. */                                      
+      105 +#orders:focus {                                               
+      106 +  outline: none;                                              
+      107 +}                                                             
+      108 +                                                              
+      109 +#orders h2 + .toolbar {                                       
+      110 +  margin-top: var(--space-3);                                 
+      111 +}                                                             
+      112 +                                                              
+      113 +.toolbar {                                                    
+      114 +  display: flex;                                              
+      115 +  flex-wrap: wrap;                                            
+      116 +  align-items: center;                                        
+      117 +  justify-content: space-between;                             
+      118 +  gap: var(--space-3);                                        
+      119 +  margin-bottom: var(--space-3);                              
+      120 +}                                                             
+      121 +                                                              
+      122 +.load-error {                                                 
+      123 +  display: flex;                                              
+      124 +  flex-wrap: wrap;                                            
+      125 +  align-items: center;                                        
+      126 +  gap: var(--space-3);                                        
+      127 +  margin-bottom: var(--space-3);                              
+      128 +  padding: var(--space-3);                                    
+      129 +  color: var(--color-danger);                                 
+      130 +  background: var(--color-danger-bg);                         
+      131 +  border-radius: var(--radius);                               
+      132 +}                                                             
+      133 +                                                              
+      134 +.load-error p {                                               
+      135 +  margin: 0;                                                  
+      136 +}                                                             
+      137 +</style>                                                      
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck passes. Lint flags the unused = null initial value on focusAfter,
+  since both branches assign it. Fixing that, then running Prettier on my files:
+
+● Update(client\src\components\orders\OrderForm.vue)
+  ⎿  Added 1 line, removed 1 line
+      135    errors.value = {};
+      136    submitting.value = true;
+      137    // Disabling the focused submit button drops focus to <body>
+           ; decide where it goes afterwards.
+      138 -  let focusAfter: HTMLElement | null = null;                  
+      138 +  let focusAfter: HTMLElement | null;                         
+      139    try {
+      140      const created = await ordersStore.createOrder(result.input
+           );
+      141      Object.assign(values, emptyValues());
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Prettier only re-wrapped lines. Typecheck, lint and format are now clean
+  across all workspaces. Next, the production build:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The build passes, but the JS bundle grew from 74 kB to 175 kB (59 kB gzipped)
+  because the form now pulls in Zod through the shared schema, which I'll cover
+  in the summary. Next I'm reseeding, starting both servers, and running the
+  curl checks through the proxy. · summary
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+● POST validation now behaves as expected: quantity -5 with a past date reports
+  only the quantity error, and a valid quantity with a past date reports the
+  dueDate error. I'm moving on to the PATCH transitions and the 409 case next.
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All transitions behave as expected: both illegal moves return 409, completing
+  an order drops its priority to 0, and filter plus page combine correctly. Last
+  check: the 502 path with Express stopped.
+
+● Stop Task
+  ⎿  npm run dev -w server · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Stop Task
+  ⎿  npm run dev -w client · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● git shows Part 1's files as uncommitted, although you said Part 1 was
+  committed. Checking the branch and log:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Part 1 isn't committed to any branch (main is still at 8e8e278, with no client
+  branch), so I'll flag that in the summary. I'm checking the repository's
+  update SQL now so the click trace description is accurate. · summary
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Part 2 is built. Typecheck, lint, format and the production build all pass,
+  and every API-level flow behaves as planned when called through the Vite
+  proxy. I couldn't click through the UI here, so the browser checks below are
+  still yours.
+
+  Part 1 was never committed. main is still at 8e8e278 and there's no client
+  branch, so Part 1 and Part 2 are now uncommitted together in the working tree.
+  There's also an untracked docs/ai-logs/09-frontend-setup.txt, which I take to
+  be yours.
+
+  Verification
+
+  - Checks: typecheck, lint and format pass in all workspaces. npm run build -w
+    client passes.
+  - Bundle size: the build grew from 74 kB to 175 kB (59 kB gzipped). The form
+    now imports createOrderSchema, which pulls in Zod. That's expected; I've
+    noted it as a README item rather than acting on it.
+  - curl through localhost:5173, after reseeding:
+
+  ┌───────────────────────────────────┬─────────────────────────────────────┐
+  │               Check               │               Result                │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │ Valid POST                        │ 201, priority 55                    │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │ Quantity -5 and a past date       │ 400 with only quantity ("Quantity   │
+  │                                   │ must be greater than 0")            │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │                                   │ 400 with dueDate "Due date cannot   │
+  │ Quantity 5 and a past date        │ be in the past" (the service        │
+  │                                   │ refactor behaves the same)          │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │ pending → in_progress → pending   │ 200, 200                            │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │ in_progress → completed           │ 200, priority 0                     │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │ completed → pending, pending →    │ 409 INVALID_STATUS_TRANSITION       │
+  │ completed                         │                                     │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │ Filter plus page                  │ Correct rows and meta               │
+  │ (status=pending&limit=2&page=3)   │                                     │
+  ├───────────────────────────────────┼─────────────────────────────────────┤
+  │                                   │ Proxy returns 502 text/plain, so    │
+  │ Express stopped                   │ the client shows "The API server    │
+  │                                   │ isn't responding. Is it running?"   │
+  └───────────────────────────────────┴─────────────────────────────────────┘
+
+  Rows changed (please reseed with npm run db:seed -w server)
+
+  - New row: "Test Order (UI check)", quantity 42, due 2026-12-15, pending.
+  - Stainless Bolt M8x40: pending → in_progress → pending. The status is back to
+    where it started, but updatedAt changed.
+  - Hydraulic Valve HV-200: in_progress → completed.
+
+  Both servers are stopped and ports 3000 and 5173 are free.
+
+  Browser checklist for you
+
+  1. Create a valid order: the success message appears and the row shows on its
+     due-date page.
+  2. Enter quantity -5 and yesterday's date: both field errors show at once and
+     focus moves to Quantity. An empty quantity says "Quantity is required";
+     typing "-" says "Enter a whole number".
+  3. Try every allowed status change. After clicking, focus stays in the row, or
+     moves to the table region if the row has no buttons left.
+  4. Completed rows show "—" and no buttons.
+  5. 409: open two tabs, complete an order in one, then click "→ Pending" on the
+     stale row in the other. You should see the message and the row refreshed.
+  6. Go to page 2, then pick "Pending" in the filter: you land on page 1. Then
+     use Previous/Next with the filter still applied.
+  7. Stop the server and reload: the gateway message appears with a Retry
+     button.
+  8. Set devtools to 375px: the table scrolls inside its box and the page itself
+     doesn't scroll sideways.
+  9. Tab through the whole page without a mouse, starting with the "Skip to
+     orders" link.
+
+  Where I differed from the plan
+
+  - OrderTable props: it takes orders, busy and placeholder instead of loading,
+    hasLoaded and emptyText. App works out a single placeholder text (loading,
+    failed, empty, or "no pending orders"), so the table has no state logic of
+    its own.
+  - Product name is a row header (<th scope="row">) in addition to the
+    scope="col" headers you asked for. Screen readers then read each cell
+    together with its product name.
+  - Focus ring is near-black, not amber. Amber on white is about 2.1:1, below
+    the 3:1 that WCAG 1.4.11 requires.
+  - Focus is never left on a disabled button:
+    - After a successful create, focus moves to Product name.
+    - Pagination moves focus to the opposite button when the one you pressed
+      becomes disabled at the first or last page.
+  - A field's error clears as soon as you edit that field.
+  - field-errors.ts doesn't import zod. It uses a structural type, because zod
+    is a dependency of shared/, not of the client.
+  - StatusMessage is sticky at the top, so the result is visible even when you
+    click a button far down the table.
+
+  If VS Code underlines import App from './App.vue' in red, that's the plain
+  TypeScript server, which doesn't understand .vue files. vue-tsc is clean. The
+  "Vue - Official" extension removes the warning.
+
+  What each file does, by layer
+
+  Contract (shared/)
+  - order.schemas.ts: now also exports isDueDateInPast(dueDate, now) and
+    DUE_DATE_PAST_MESSAGE. The server enforces the rule and the form checks it
+    before sending, so the rule exists in one place. It stays outside the Zod
+    schema because it depends on today's date.
+
+  Backend (server/)
+  - order.service.ts: create() now calls the shared helper. Behaviour is
+    unchanged, as check 3 above confirms.
+
+  Data access (client/src/api)
+  - http.ts: the only code that calls fetch. It sends and reads JSON, and turns
+    every failure into an ApiError. Server errors keep their code and details;
+    proxy 502/503/504 become NETWORK_ERROR with the friendlier message.
+  - orders.api.ts: one typed function per endpoint. It knows the URLs but holds
+    no state.
+
+  State (client/src/stores, client/src/composables)
+  - stores/orders.ts: list state and actions. It now always sends sort:
+    'dueDate', so the caption can't drift from the actual order.
+  - stores/status-message.ts: the current announcement. It's a store rather than
+    events because the form and the table's buttons sit at different depths.
+  - composables/useOrderStatusChange.ts: the status-change workflow. It tracks
+    pending orders, calls the store, and turns 409/404 into readable messages.
+    It keeps request logic out of the table.
+
+  Presentation (client/src/utils, components, styles)
+  - utils/order-display.ts: status labels and date/quantity formatting. Due
+    dates are formatted in UTC so nobody sees them a day early.
+  - utils/field-errors.ts: maps { path, message } lists to one message per
+    field. Client-side Zod errors and server errors both go through it.
+  - ui/StatusMessage.vue: the polite live region. The container is always
+    rendered, and each message is keyed so a repeated text is announced again.
+  - ui/PaginationControls.vue: Previous/Next and "Page X of Y". It only emits
+    the requested page; the store clamps it.
+  - orders/OrderStatusFilter.vue: the labelled <select>. "All statuses" is ''
+    inside the select and undefined everywhere else.
+  - orders/OrderStatusButton.vue: one button per transition allowed by shared/'s
+    ORDER_STATUS_TRANSITIONS. Its aria-label contains the visible text.
+  - orders/OrderTable.vue: the semantic table inside a scrollable, focusable
+    region. It renders rows and restores focus after a status change.
+  - orders/OrderForm.vue: the create form. It runs the shared schema, the
+    past-date rule and the readable required messages, maps server errors to
+    fields, and handles focus.
+  - App.vue: the page layout. It's the only component that wires store state
+    into display components.
+  - styles/main.css: colour tokens, focus ring, buttons and inputs,
+    .visually-hidden, and the skip link.
+
+  Trace: one click on "Mark as completed"
+
+  1. Button. The row's order is in_progress, so OrderStatusButton renders
+     ORDER_STATUS_TRANSITIONS.in_progress, which is "→ Pending" and "→
+     Completed". The click emits change('completed').
+  2. Table → composable. OrderTable.onStatusChange calls changeStatus(order,
+     'completed'). It adds the id to the reactive pendingIds set, so both
+     buttons in that row re-render as disabled.
+  3. Store → API layer. ordersStore.updateStatus(id, 'completed') calls
+     updateOrderStatus, which calls request('/orders/<id>', { method: 'PATCH',
+     body: { status: 'completed' } }), which calls fetch('/api/orders/<id>').
+  4. Proxy. Vite forwards /api/... to http://localhost:3000. The browser only
+     ever sees one origin, so CORS isn't involved.
+  5. Express pipeline. The request passes helmet → cors → express.json → the
+     /api/orders router → validate(). That checks that the id is a UUID and the
+     status is a known value, then puts the parsed data in res.locals.validated.
+  6. Controller. It reads now = new Date() once and calls
+     service.updateStatus(id, { status }, now).
+  7. Service. It works out which statuses may legally move to completed, using
+     shared's canTransitionStatus. The answer is ['in_progress']. It passes that
+     list to the repository.
+  8. SQLite. One atomic statement runs: UPDATE orders SET status, updated_at
+     WHERE id = ? AND status IN ('in_progress') RETURNING …. Because the check
+     and the write happen in a single statement, two managers clicking at the
+     same moment can't both succeed.
+     - If the statement matches no row, the service reads the order to decide
+       the error. A missing order throws NotFoundError (404); otherwise it
+       throws InvalidStatusTransitionError (409).
+     - errorHandler formats either one as { error: { code, message } }.
+  9. Response. toOrderDto(order, now) adds priorityScore, which is 0 for
+     completed orders, and returns 200 with the updated order.
+  10. Back in the client.
+      - http.ts parses the JSON.
+      - The store calls fetchOrders(): a fresh GET for the current page, filter
+        and sort. The request counter makes sure only the newest response is
+        applied.
+      - orders and meta are replaced.
+  11. Re-render. Vue's reactivity re-renders the row: the badge says
+      "Completed", priority shows 0, and the transition list is empty, so the
+      cell shows "—".
+  12. Announce and restore focus.
+      - The composable calls showSuccess('Marked … as completed.'), which the
+        live region announces, then removes the id from pendingIds.
+      - After nextTick, OrderTable sees that focus was lost (the pressed button
+        no longer exists). The row has no buttons left, so focus moves to the
+        table region.
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\server\src\app.ts in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> wait how do i actually run the app
+
+● You need two terminals, both opened in the project root
+  (d:\projects\Smart-ERP).
+
+  First time only, from the project root:
+  npm install
+  npm run db:seed -w server
+  npm install sets up all three workspaces. db:seed loads the 10 demo orders.
+  The server creates the tables itself when it starts, and server/.env is
+  optional because the defaults work.
+
+  Every time:
+
+  Terminal 1, the API:
+  npm run dev -w server
+  Wait for API listening on http://localhost:3000.
+
+  Terminal 2, the frontend:
+  npm run dev -w client
+  Then open http://localhost:5173 in your browser.
+
+  Use 5173, not 3000. Port 3000 is only the API, and the page forwards its /api
+  calls to it.
+
+  To stop: press Ctrl+C in each terminal.
+
+  If something goes wrong:
+  - "Port 5173 is already in use": an old Vite process is still running. Close
+    the other terminal, or end the leftover node process in Task Manager. The
+    client is set to fail rather than move to another port.
+  - The page says "The API server isn't responding. Is it running?": terminal 1
+    isn't running or has crashed.
+  - The table is empty: run npm run db:seed -w server. It also resets the data
+    after testing, and the server can stay running while you do it.
+
+> thank you, most of them work, but how do i do number 6 on the checklist
+  actually? do i need to make orders until i can press next? and how do i do
+  number 8?
+
+● #6: Pagination plus filter
+
+  You don't need to create orders. A page holds 20 orders and the seed only has
+  10, so there's just one page. In the dev build you can shrink the page size
+  from the browser console, with no code change.
+
+  1. Reseed first (npm run db:seed -w server) so the counts below match.
+  2. Open http://localhost:5173, press F12 and go to the Console tab.
+  3. Paste this and press Enter:
+  const orders = document.querySelector('#app').__vue_app__.config.globalPropert
+  ies.$pinia._s.get('orders');
+  orders.limit = 3;
+  orders.fetchOrders();
+     This reaches the orders store through Vue's devtools hooks and sets 3
+     orders per page. You should now see "Page 1 of 4". Reloading the page puts
+     it back to 20.
+
+  What to test (the seed has 4 pending, 3 in progress and 3 completed orders):
+
+  ┌─────────────────────────┬───────────────────────────────────────────────┐
+  │          Step           │                   Expected                    │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Click Next once         │ "Page 2 of 4"                                 │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Pick Pending in the     │ Back to "Page 1 of 2" with Stainless Bolt,    │
+  │ filter                  │ Aluminium Housing and Conveyor Belt           │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │                         │ "Page 2 of 2" with only Injection Mould       │
+  │ Click Next              │ Insert. Next is disabled; with the keyboard,  │
+  │                         │ focus jumps to Previous                       │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Click "→ In progress"   │ Page 2 is now empty, so you're moved back to  │
+  │ on Injection Mould      │ "Page 1 of 1". This is the last-page fallback │
+  │ Insert                  │  you kept                                     │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Pick All statuses       │ "Page 1 of 4" again                           │
+  └─────────────────────────┴───────────────────────────────────────────────┘
+
+  #8: Checking 375px width
+
+  1. Press F12, then Ctrl+Shift+M to open the device toolbar. This works in both
+     Chrome and Firefox.
+  2. In the toolbar at the top, pick iPhone SE (375 × 667), or choose
+     "Responsive" and type 375 as the width.
+  3. Check:
+     - The table scrolls sideways inside its bordered box, and the rest of the
+       page stays put.
+     - The page itself never scrolls sideways. To confirm, run this in the
+       console; it should print true:
+  document.documentElement.scrollWidth <= innerWidth
+     - The form fields are stacked full-width, and the filter and pagination
+       wrap onto separate lines without overlapping.
+     - With the keyboard: Tab until the table box gets the focus ring, then
+       press → and ←. It should scroll.
+
+  If changing the page size by hand turns out to be useful, a page-size <select>
+  (10/20/50) next to the filter would make the console step unnecessary. Tell
+  me if you want that added. For now I'd just list it as a README idea.
+
+> alright thanks i can confirm step 6, but step 8 im still quite confused. when
+  setting dimensions to iphone, i only see a portion of ui, and must scroll
+  and use arrow keys to move around and see it, is it meant to look like this?
+
+● Not entirely. Scrolling down is normal on a phone, because the form sits above
+  the table. But if you also have to scroll the whole page sideways, that's a
+  bug. Only the table's own box should scroll sideways. I couldn't see the page
+  when I built it, so let me check it myself in a headless browser rather than
+  guess.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I'm loading your page in headless Edge at 375px to check for horizontal
+  overflow and take a screenshot, using a read-only script. · summary
+
+  Made 1 scratchpad edit +82, ran 1 shell command (ctrl+o to expand)
+
+● The table is stretching the page to 756px on a 375px screen because the grid's
+  auto column won't shrink below the table's 44rem minimum width. I'm changing
+  the grid columns to minmax(0, 1fr) so the table scrolls inside its box
+  instead. · summary
+
+● Update(client\src\App.vue)
+  ⎿  Added 6 lines
+      80  </template>
+      81 
+      82  <style scoped>
+      83 +/*                                                             
+      84 + * minmax(0, 1fr), not the default `auto` column: an auto grid 
+         +column can't shrink below the                                  
+      85 + * widest content inside it, and that includes the table's min-
+         +width even though the table sits                               
+      86 + * in a scroll box. The page would grow to the table's width in
+         +stead of the box scrolling.                                    
+      87 + */                                                            
+      88  .app {
+      89    max-width: 72rem;
+      90    margin: 0 auto;
+      91    padding: var(--space-4);
+      92    display: grid;
+      93 +  grid-template-columns: minmax(0, 1fr);                       
+      94    gap: var(--space-4);
+      95  }
+      96 
+
+● Update(client\src\App.vue)  ⎿  Added 1 line
+      100 
+      101  .app__main {
+      102    display: grid;
+      103 +  grid-template-columns: minmax(0, 1fr);                      
+      104    gap: var(--space-4);
+      105  }
+      106 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The table box now scrolls (307px visible of 704px), but the page is still
+  591px wide, so something else is too wide as well. Narrowing the check to
+  anything that extends past 375px:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The page is 591px wide despite nothing visible passing 375px, because the
+  absolutely positioned .visually-hidden text in completed rows escapes the
+  table's scroll box. Making that box position: relative should contain it.
+  · summary
+
+● Update(client\src\components\orders\OrderTable.vue)
+  ⎿  Added 6 lines
+       96 
+       97  <style scoped>
+       98  .table-scroll {
+       99 +  /*                                                          
+      100 +   * Positioned so absolutely positioned descendants (the .vis
+          +ually-hidden texts in the Actions                             
+      101 +   * column) are placed and clipped inside this box. Otherwise
+          + they're positioned against the page,                         
+      102 +   * escape the scroll clipping, and widen the whole page on n
+          +arrow screens.                                                
+      103 +   */                                                         
+      104 +  position: relative;                                         
+      105    overflow-x: auto;
+      106    border: 1px solid var(--color-border);
+      107    border-radius: var(--radius);
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The page is now exactly 375px wide, and the table scrolls inside its own 307px
+  box. Let me look at the screenshot to confirm it looks right:
+
+  Read 1 file (ctrl+o to expand)
+
+● The page now fits the screen, with the table scrolling inside its box; the
+  caption runs wide on phones, which is a cosmetic side effect. Next I'm running
+  the checks on the two edited files and confirming headless Edge has closed.
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● No, it wasn't meant to look like that. You found a real bug, and I've fixed
+  it. I had listed the 375px layout as working without ever looking at it, which
+  was a mistake; this time I loaded your running app in headless Edge at 375px
+  and measured it before and after.
+
+  What you were seeing: the page laid itself out about 756px wide on a 375px
+  screen, so the browser zoomed out and you had to pan around. Only the table's
+  own box should scroll sideways.
+
+  Two causes, both fixed:
+
+  1. A CSS grid quirk (App.vue (client/src/App.vue)). The page layout uses CSS
+     grid, and a grid column on its default setting can't get narrower than the
+     widest content inside it, here the table's 704px minimum width. So instead
+     of the table's box scrolling, the whole page grew to 704px. Setting the
+     columns to minmax(0, 1fr) lets them shrink to the screen width.
+  2. The screen-reader-only text escaped the box (OrderTable.vue
+     (client/src/components/orders/OrderTable.vue)). In completed rows, "No
+     status changes available" is hidden visually with position: absolute.
+     Without a positioned element around it, it was placed relative to the page
+     rather than the scroll box, so the box didn't clip it and it still widened
+     the page to 591px. Adding position: relative to the scroll box keeps it
+     inside.
+
+  After the fix: the page is exactly 375px wide and the table scrolls inside its
+  own box (307px visible of 704px). Typecheck, lint and Prettier pass.
+
+  Re-checking step 8: Vite has already reloaded the page, so just look at the
+  iPhone SE view again (refresh if needed).
+  - You should only scroll down, never sideways.
+  - In the Orders section, the table box ends at the card's right edge, with the
+    extra columns hidden until you scroll the box.
+  - Scroll the box with a trackpad or shift + mouse wheel, or Tab until it has
+    the focus ring and press → / ←.
+  - The scrollWidth <= innerWidth check from my earlier message should now print
+    true.
+
+  One cosmetic leftover: the caption ("Production orders, sorted by due date…")
+  is as wide as the table, so on a phone you only see the start of it until you
+  scroll the box. Screen readers still read all of it. I left it as is; tell me
+  if you want it changed.
+
+> alright thanks, i can use it normally now
+
+  Ran 1 shell command, wrote 2 memories (ctrl+o to expand)
+
+● Glad it's working. Before you wrap up:
+
+  - Commit the two layout fixes. The changes in App.vue and OrderTable.vue
+    aren't committed yet. If you already committed Part 2, they need a separate
+    commit.
+  - Reseed with npm run db:seed -w server if you want the demo data back to its
+    original 10 rows after your testing.
+  - README items you said you'd add: the four future-work points (Overdue tag, a
+    shared Zod-error mapper, Vitest tests, a mobile card layout) and the
+    two-terminal setup. Two more points that came up since could go in too:
+    - the bundle grew to 175 kB because the form imports Zod's schema;
+    - the table caption is cut off on narrow screens until you scroll the table.
+
+  I've also saved a note for future sessions on this project: check UI changes
+  in headless Edge before saying they work.

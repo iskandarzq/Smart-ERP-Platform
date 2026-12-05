@@ -2,8 +2,9 @@
 // OrderRepository interface, so unit tests can pass a fake and the storage can change freely.
 import {
   canTransitionStatus,
+  DUE_DATE_PAST_MESSAGE,
+  isDueDateInPast,
   ORDER_STATUSES,
-  toIsoDate,
   type CreateOrderInput,
   type ListOrdersQuery,
   type OrderDto,
@@ -50,13 +51,13 @@ export class OrderService {
    * Creates an order from client input. The client only supplies product, quantity and due
    * date; the repository assigns id, `pending` status and timestamps from `now`.
    *
-   * "Not in the past" lives here rather than in the shared schema because it depends on the
-   * current date. Today counts as valid. Plain string comparison is safe because zero-padded
-   * YYYY-MM-DD sorts in date order; "today" is the UTC date, as everywhere else in the app.
+   * "Not in the past" is enforced here rather than in the shared schema because it depends on
+   * the current date. The rule itself (isDueDateInPast) lives in shared/, so the client form
+   * checks exactly the same thing before sending.
    */
   async create(input: CreateOrderInput, now: Date): Promise<OrderDto> {
-    if (input.dueDate < toIsoDate(now)) {
-      throw new ValidationError([{ path: 'dueDate', message: 'Due date cannot be in the past' }]);
+    if (isDueDateInPast(input.dueDate, now)) {
+      throw new ValidationError([{ path: 'dueDate', message: DUE_DATE_PAST_MESSAGE }]);
     }
 
     // Copy the allowed fields by name instead of passing `input` through, so nothing else
