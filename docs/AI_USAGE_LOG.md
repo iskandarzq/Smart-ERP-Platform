@@ -243,3 +243,104 @@ Overdue counts the same as due today (full urgency). Keeps the score within 0–
 - Standardize what formula it should use for priority score
 - Ensure that completed priority score is always 0
 - Ensure that overdue order is counted as due today.
+
+
+### 10. Frontend Setup (Claude Code, plan + manual mode)
+
+- **Asked:** Build the Vue frontend in client/. Plan first and wait for my approval, the same as before. Do it in two parts and stop after Part 1 so I can review and commit.
+
+Context: the backend is finished (GET /api/orders with pagination, status filter and sorting; POST /api/orders; PATCH /api/orders/:id for status; priority score on every order). Follow docs/ARCHITECTURE_PLAN.md and CLAUDE.md. Read the shared/ schemas and the server's error handler first so the client matches the real request, response and error shapes. Don't guess them. There is no auth, so no login page.
+
+PART 1: setup and data layer
+1. Scaffold client/ with Vite (vue-ts) and Pinia as an npm workspace, importing from shared/ the same way the server does. If client/ already exists from the skeleton, extend it instead of re-scaffolding.
+2. Vite dev proxy: /api → the Express port, so development needs no CORS. Tell me whether the server already has CORS set up and whether we still need it.
+3. src/api/http.ts: one small fetch wrapper. JSON in and out, and any non-2xx response becomes a typed ApiError with the status, the error code and any field-level validation details from the server.
+4. src/api/orders.api.ts: listOrders(params), createOrder(input), updateOrderStatus(id, status), typed with the shared types. Components never call fetch directly.
+5. src/stores/orders.ts (Pinia, setup-store style): state for orders, meta (pagination), loading, error and the current page/limit/status filter; actions fetchOrders, createOrder, updateStatus. After a create or a status change, refetch the current page instead of editing the array by hand, unless you think otherwise. Explain the trade-off.
+Verify: typecheck, lint and format pass; client and server both run with npm run dev; the app loads the seeded orders through the store (a temporary bare list in App.vue is fine).
+
+PART 2: components (only after I approve Part 1)
+- OrderTable: a semantic <table> with a <caption> and <th scope="col"> for product name, quantity, due date, status, priority score and actions. Priority is displayed only, not sortable (decided earlier). Clear loading and empty states.
+- OrderStatusButton: shows only the allowed transitions (pending → in_progress; in_progress → pending or completed; completed has none). If the transition rules aren't exported from shared/, ask me before adding them there. Don't duplicate them in the client. The aria-label includes the product name, e.g. "Mark Steel Bolt as completed". The button is disabled while its request is pending. On a 409, show the message and refetch.
+- OrderForm: a label on every field; client-side validation with the shared create schema before sending; server validation errors shown next to the matching field, with aria-invalid and aria-describedby. Quantity is a number input. Due date is type="date" with min set to today (note that the server treats "today" as UTC). Submit is disabled while sending, and the form resets on success.
+- StatusMessage: an aria-live="polite" region for success and error messages.
+- PaginationControls and a status filter: previous/next buttons with "page X of Y", and a labelled status <select>. Changing the filter returns to page 1.
+- Layout: responsive at 375px wide (the table either scrolls horizontally inside a wrapper or switches to stacked rows; pick one and tell me why), visible focus styles, and the whole app usable with the keyboard alone. Plain CSS, no UI library.
+
+Don't add vue-router or any dependency beyond Vite, Vue and Pinia without asking. Don't change server/ or shared/ without asking.
+
+Verify: typecheck, lint, format and a production build (npm run build -w client). Then test by hand: a valid order appears in the table; quantity -5 and a past date show field errors; every allowed status change works; completed orders show no buttons; the filter and pagination work together. Tell me which seed rows changed so I can reseed.
+
+When finished, give me a short explanation of each file: what it does and why it belongs in that layer. Also trace how one click on "Mark as completed" travels from the button to SQLite and back to the table. I need to explain this in an interview.
+
+**AI Output 1:** AI did not have any design decisions to ask, presented plan to set up frontend.
+
+**My Response 1:**
+- Approved the plan created by Claude, and added two specifications:
+   "setPage should clamp to 1…totalPages."
+   "Make sure loading resets in a finally, so it can't get stuck on true if something unexpected throws."
+
+- **AI Output 2:** Proceeded with its plan along with the two specified changes (full log in docs/ai-logs/10-frontend-setup.txt)
+
+**What I changed / checked:**
+- Ensured that the AI added two more requirements into its plan (clamping setPage, make sure loading uses a finally)
+- Asked the AI to clarify these three things it added:
+   What are ref and computed used for here? 
+   How does the request counter stop an old response from overwriting a newer one?
+   Why does createOrder rethrow its error instead of storing it in error?
+
+
+### 11. Frontend Development (Claude Code, plan + manual mode)
+
+- **Asked:** Part 1 is committed. Keep the last-page fallback and UNEXPECTED_ERROR. Go ahead with Part 2 as written in my original prompt: plan first and wait for my approval.
+
+One small addition: when the proxy returns 502, 503 or 504, show "The API server isn't responding. Is it running?" instead of the generic HTTP message. Reviewers who forget to start the server will see a helpful message.
+
+Skip concurrently. I'll document the two-terminal setup in the README.
+
+**AI Output 1:** Asked me 1 design decision it had to confirm with me before implementation.
+- 1. The "due date not in the past" rule currently lives only in the server's OrderService, not in shared/'s createOrderSchema. In your manual test (quantity -5 and a past date), client-side validation stops at the quantity error and never sends the request, so the past-date error only appears after quantity is fixed. How should the client handle the past-date rule?
+
+**My Response 1:**
+- 1. Chose recommended option: Shared helper (Recommended)
+Add a small exported check + message to shared/ (e.g. isPastDueDate(dueDate, now) and DUE_DATE_PAST_MESSAGE) and switch OrderService.create to use it. One rule, both sides, both errors shown at once. Touches shared/ and server/ (one small edit each).
+
+- **AI Output 2:** Ai proceeded with its plan to develop the rest of the frontend. Verified checks, bundle size and curl through the localhost after reseeding. It gave the list of items that it changed after its own plan, giving a reason for each one, and thoroughly explained each layer. It also gave a checklist of things that I must confirm before commiting to github (full log in docs/ai-logs/10-front-end-development.txt) .
+
+**My Response 2:**
+- "wait how do i actually run the app". I wanted to ask how to actually run the app, due to being unfamiliar with this frontend environment.
+
+- **AI Output 3:** Ai gave me instructions on how to run it, first by running "npm install"
+and the by reseeding with "npm run db:seed -w server". Then , two terminals must be opened, one using "npm run dev -w server" and the other with "npm run dev -w client".
+
+**My Response 3:**
+- 1. "thank you, most of them work, but how do i do number 6 on the checklist actually? do i need to make orders until i can press next? and how do i do number 8?". I went through the whole checklist, and ran into problems with performing 6 and 8.
+
+- **AI Output 4:** Ai gave me instructions on how to perform these checks. 
+Number 6 involves opening console on browser and typing" 
+"const orders = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('orders');
+orders.limit = 3;
+orders.fetchOrders();"
+Number 8 involves setting browser width to iPhone SE (375 x 667) throug device toolbar.
+
+**My Response 4:**
+"alright thanks i can confirm step 6, but step 8 im still quite confused. when setting dimensions to iphone, i only see a portion of ui, and must scroll and use arrow keys to move around and see it, is it meant to look like this?". I was able to confirm check 6, but ran into a problem with check 8, as the UI was not properly fitted into the low resolution for iPhone SE.
+
+- **AI Output 5:** AI proceeded to fix the bug that I checked. The page laid itself out at 756px on a 375px screen, causing the UI to be zoomed out.(This was caused both by a css-grid bug that forced the page to grow to 704px and a hidden text box that also widened the page to 591px). The AI assumed it was correct without checking it, so it admitted fault and fixed it promptly. 
+
+**My Response 5:**
+"alright thanks, i can use it normally now". Finalized the work.
+
+**Verified by:** the 9-point browser checklist, including the two-tab 409 test.
+
+**What I changed / checked:**
+- Following the given checklist:
+   1. Valid order is able to be created, success message appears and row shows due date.
+   2. Entering negative number and past due date both return specified errors.
+   3. Changing status gives correct UI feedback to user; user cannot set status to the same status.
+   4. Orders that are completed have no buttons.
+   5. When opening two tabs, updating status in one tab will update it in the other tab.
+   6. Going to page 2 and then selecting a filter will correctly land on page 1.
+   7. Stopping server will show getaway message for retry button.
+   8. Website is able to fit low resolution mobile interface
+   9. Website is able to be navigated using tab key without a mouse.

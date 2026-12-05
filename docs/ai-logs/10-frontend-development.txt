@@ -1261,3 +1261,267 @@
       - After nextTick, OrderTable sees that focus was lost (the pressed button
         no longer exists). The row has no buttons left, so focus moves to the
         table region.
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\server\src\app.ts in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> wait how do i actually run the app
+
+● You need two terminals, both opened in the project root
+  (d:\projects\Smart-ERP).
+
+  First time only, from the project root:
+  npm install
+  npm run db:seed -w server
+  npm install sets up all three workspaces. db:seed loads the 10 demo orders.
+  The server creates the tables itself when it starts, and server/.env is
+  optional because the defaults work.
+
+  Every time:
+
+  Terminal 1, the API:
+  npm run dev -w server
+  Wait for API listening on http://localhost:3000.
+
+  Terminal 2, the frontend:
+  npm run dev -w client
+  Then open http://localhost:5173 in your browser.
+
+  Use 5173, not 3000. Port 3000 is only the API, and the page forwards its /api
+  calls to it.
+
+  To stop: press Ctrl+C in each terminal.
+
+  If something goes wrong:
+  - "Port 5173 is already in use": an old Vite process is still running. Close
+    the other terminal, or end the leftover node process in Task Manager. The
+    client is set to fail rather than move to another port.
+  - The page says "The API server isn't responding. Is it running?": terminal 1
+    isn't running or has crashed.
+  - The table is empty: run npm run db:seed -w server. It also resets the data
+    after testing, and the server can stay running while you do it.
+
+> thank you, most of them work, but how do i do number 6 on the checklist
+  actually? do i need to make orders until i can press next? and how do i do
+  number 8?
+
+● #6: Pagination plus filter
+
+  You don't need to create orders. A page holds 20 orders and the seed only has
+  10, so there's just one page. In the dev build you can shrink the page size
+  from the browser console, with no code change.
+
+  1. Reseed first (npm run db:seed -w server) so the counts below match.
+  2. Open http://localhost:5173, press F12 and go to the Console tab.
+  3. Paste this and press Enter:
+  const orders = document.querySelector('#app').__vue_app__.config.globalPropert
+  ies.$pinia._s.get('orders');
+  orders.limit = 3;
+  orders.fetchOrders();
+     This reaches the orders store through Vue's devtools hooks and sets 3
+     orders per page. You should now see "Page 1 of 4". Reloading the page puts
+     it back to 20.
+
+  What to test (the seed has 4 pending, 3 in progress and 3 completed orders):
+
+  ┌─────────────────────────┬───────────────────────────────────────────────┐
+  │          Step           │                   Expected                    │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Click Next once         │ "Page 2 of 4"                                 │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Pick Pending in the     │ Back to "Page 1 of 2" with Stainless Bolt,    │
+  │ filter                  │ Aluminium Housing and Conveyor Belt           │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │                         │ "Page 2 of 2" with only Injection Mould       │
+  │ Click Next              │ Insert. Next is disabled; with the keyboard,  │
+  │                         │ focus jumps to Previous                       │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Click "→ In progress"   │ Page 2 is now empty, so you're moved back to  │
+  │ on Injection Mould      │ "Page 1 of 1". This is the last-page fallback │
+  │ Insert                  │  you kept                                     │
+  ├─────────────────────────┼───────────────────────────────────────────────┤
+  │ Pick All statuses       │ "Page 1 of 4" again                           │
+  └─────────────────────────┴───────────────────────────────────────────────┘
+
+  #8: Checking 375px width
+
+  1. Press F12, then Ctrl+Shift+M to open the device toolbar. This works in both
+     Chrome and Firefox.
+  2. In the toolbar at the top, pick iPhone SE (375 × 667), or choose
+     "Responsive" and type 375 as the width.
+  3. Check:
+     - The table scrolls sideways inside its bordered box, and the rest of the
+       page stays put.
+     - The page itself never scrolls sideways. To confirm, run this in the
+       console; it should print true:
+  document.documentElement.scrollWidth <= innerWidth
+     - The form fields are stacked full-width, and the filter and pagination
+       wrap onto separate lines without overlapping.
+     - With the keyboard: Tab until the table box gets the focus ring, then
+       press → and ←. It should scroll.
+
+  If changing the page size by hand turns out to be useful, a page-size <select>
+  (10/20/50) next to the filter would make the console step unnecessary. Tell
+  me if you want that added. For now I'd just list it as a README idea.
+
+> alright thanks i can confirm step 6, but step 8 im still quite confused. when
+  setting dimensions to iphone, i only see a portion of ui, and must scroll
+  and use arrow keys to move around and see it, is it meant to look like this?
+
+● Not entirely. Scrolling down is normal on a phone, because the form sits above
+  the table. But if you also have to scroll the whole page sideways, that's a
+  bug. Only the table's own box should scroll sideways. I couldn't see the page
+  when I built it, so let me check it myself in a headless browser rather than
+  guess.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I'm loading your page in headless Edge at 375px to check for horizontal
+  overflow and take a screenshot, using a read-only script. · summary
+
+  Made 1 scratchpad edit +82, ran 1 shell command (ctrl+o to expand)
+
+● The table is stretching the page to 756px on a 375px screen because the grid's
+  auto column won't shrink below the table's 44rem minimum width. I'm changing
+  the grid columns to minmax(0, 1fr) so the table scrolls inside its box
+  instead. · summary
+
+● Update(client\src\App.vue)
+  ⎿  Added 6 lines
+      80  </template>
+      81 
+      82  <style scoped>
+      83 +/*                                                             
+      84 + * minmax(0, 1fr), not the default `auto` column: an auto grid 
+         +column can't shrink below the                                  
+      85 + * widest content inside it, and that includes the table's min-
+         +width even though the table sits                               
+      86 + * in a scroll box. The page would grow to the table's width in
+         +stead of the box scrolling.                                    
+      87 + */                                                            
+      88  .app {
+      89    max-width: 72rem;
+      90    margin: 0 auto;
+      91    padding: var(--space-4);
+      92    display: grid;
+      93 +  grid-template-columns: minmax(0, 1fr);                       
+      94    gap: var(--space-4);
+      95  }
+      96 
+
+● Update(client\src\App.vue)  ⎿  Added 1 line
+      100 
+      101  .app__main {
+      102    display: grid;
+      103 +  grid-template-columns: minmax(0, 1fr);                      
+      104    gap: var(--space-4);
+      105  }
+      106 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The table box now scrolls (307px visible of 704px), but the page is still
+  591px wide, so something else is too wide as well. Narrowing the check to
+  anything that extends past 375px:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The page is 591px wide despite nothing visible passing 375px, because the
+  absolutely positioned .visually-hidden text in completed rows escapes the
+  table's scroll box. Making that box position: relative should contain it.
+  · summary
+
+● Update(client\src\components\orders\OrderTable.vue)
+  ⎿  Added 6 lines
+       96 
+       97  <style scoped>
+       98  .table-scroll {
+       99 +  /*                                                          
+      100 +   * Positioned so absolutely positioned descendants (the .vis
+          +ually-hidden texts in the Actions                             
+      101 +   * column) are placed and clipped inside this box. Otherwise
+          + they're positioned against the page,                         
+      102 +   * escape the scroll clipping, and widen the whole page on n
+          +arrow screens.                                                
+      103 +   */                                                         
+      104 +  position: relative;                                         
+      105    overflow-x: auto;
+      106    border: 1px solid var(--color-border);
+      107    border-radius: var(--radius);
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The page is now exactly 375px wide, and the table scrolls inside its own 307px
+  box. Let me look at the screenshot to confirm it looks right:
+
+  Read 1 file (ctrl+o to expand)
+
+● The page now fits the screen, with the table scrolling inside its box; the
+  caption runs wide on phones, which is a cosmetic side effect. Next I'm running
+  the checks on the two edited files and confirming headless Edge has closed.
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● No, it wasn't meant to look like that. You found a real bug, and I've fixed
+  it. I had listed the 375px layout as working without ever looking at it, which
+  was a mistake; this time I loaded your running app in headless Edge at 375px
+  and measured it before and after.
+
+  What you were seeing: the page laid itself out about 756px wide on a 375px
+  screen, so the browser zoomed out and you had to pan around. Only the table's
+  own box should scroll sideways.
+
+  Two causes, both fixed:
+
+  1. A CSS grid quirk (App.vue (client/src/App.vue)). The page layout uses CSS
+     grid, and a grid column on its default setting can't get narrower than the
+     widest content inside it, here the table's 704px minimum width. So instead
+     of the table's box scrolling, the whole page grew to 704px. Setting the
+     columns to minmax(0, 1fr) lets them shrink to the screen width.
+  2. The screen-reader-only text escaped the box (OrderTable.vue
+     (client/src/components/orders/OrderTable.vue)). In completed rows, "No
+     status changes available" is hidden visually with position: absolute.
+     Without a positioned element around it, it was placed relative to the page
+     rather than the scroll box, so the box didn't clip it and it still widened
+     the page to 591px. Adding position: relative to the scroll box keeps it
+     inside.
+
+  After the fix: the page is exactly 375px wide and the table scrolls inside its
+  own box (307px visible of 704px). Typecheck, lint and Prettier pass.
+
+  Re-checking step 8: Vite has already reloaded the page, so just look at the
+  iPhone SE view again (refresh if needed).
+  - You should only scroll down, never sideways.
+  - In the Orders section, the table box ends at the card's right edge, with the
+    extra columns hidden until you scroll the box.
+  - Scroll the box with a trackpad or shift + mouse wheel, or Tab until it has
+    the focus ring and press → / ←.
+  - The scrollWidth <= innerWidth check from my earlier message should now print
+    true.
+
+  One cosmetic leftover: the caption ("Production orders, sorted by due date…")
+  is as wide as the table, so on a phone you only see the start of it until you
+  scroll the box. Screen readers still read all of it. I left it as is; tell me
+  if you want it changed.
+
+> alright thanks, i can use it normally now
+
+  Ran 1 shell command, wrote 2 memories (ctrl+o to expand)
+
+● Glad it's working. Before you wrap up:
+
+  - Commit the two layout fixes. The changes in App.vue and OrderTable.vue
+    aren't committed yet. If you already committed Part 2, they need a separate
+    commit.
+  - Reseed with npm run db:seed -w server if you want the demo data back to its
+    original 10 rows after your testing.
+  - README items you said you'd add: the four future-work points (Overdue tag, a
+    shared Zod-error mapper, Vitest tests, a mobile card layout) and the
+    two-terminal setup. Two more points that came up since could go in too:
+    - the bundle grew to 175 kB because the form imports Zod's schema;
+    - the table caption is cut off on narrow screens until you scroll the table.
+
+  I've also saved a note for future sessions on this project: check UI changes
+  in headless Edge before saying they work.
