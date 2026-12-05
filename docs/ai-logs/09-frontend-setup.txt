@@ -1,0 +1,688 @@
+
+> Build the Vue frontend in client/. Plan first and wait for my approval, the
+  same as before. Do it in two parts and stop after Part 1 so I can review and
+  commit.
+
+  Context: the backend is finished (GET /api/orders with pagination, status
+  filter and sorting; POST /api/orders; PATCH /api/orders/:id for status;
+  priority score on every order). Follow docs/ARCHITECTURE_PLAN.md and
+  CLAUDE.md. Read the shared/ schemas and the server's error handler first so
+  the client matches the real request, response and error shapes. Don't guess
+  them. There is no auth, so no login page.
+
+  PART 1: setup and data layer
+  1. Scaffold client/ with Vite (vue-ts) and Pinia as an npm workspace,
+  importing from shared/ the same way the server does. If client/ already
+  exists from the skeleton, extend it instead of re-scaffolding.
+  2. Vite dev proxy: /api → the Express port, so development needs no CORS.
+  Tell me whether the server already has CORS set up and whether we still need
+  it.
+  3. src/api/http.ts: one small fetch wrapper. JSON in and out, and any non-2xx
+  response becomes a typed ApiError with the status, the error code and any
+  field-level validation details from the server.
+  4. src/api/orders.api.ts: listOrders(params), createOrder(input),
+  updateOrderStatus(id, status), typed with the shared types. Components never
+  call fetch directly.
+  5. src/stores/orders.ts (Pinia, setup-store style): state for orders, meta
+  (pagination), loading, error and the current page/limit/status filter;
+  actions fetchOrders, createOrder, updateStatus. After a create or a status
+  change, refetch the current page instead of editing the array by hand, unless
+  you think otherwise. Explain the trade-off.
+  Verify: typecheck, lint and format pass; client and server both run with npm
+  run dev; the app loads the seeded orders through the store (a temporary bare
+  list in App.vue is fine).
+
+  PART 2: components (only after I approve Part 1)
+  - OrderTable: a semantic <table> with a <caption> and <th scope="col"> for
+  product name, quantity, due date, status, priority score and actions.
+  Priority is displayed only, not sortable (decided earlier). Clear loading and
+  empty states.
+  - OrderStatusButton: shows only the allowed transitions (pending →
+  in_progress; in_progress → pending or completed; completed has none). If the
+  transition rules aren't exported from shared/, ask me before adding them
+  there. Don't duplicate them in the client. The aria-label includes the
+  product name, e.g. "Mark Steel Bolt as completed". The button is disabled
+  while its request is pending. On a 409, show the message and refetch.
+  - OrderForm: a label on every field; client-side validation with the shared
+  create schema before sending; server validation errors shown next to the
+  matching field, with aria-invalid and aria-describedby. Quantity is a number
+  input. Due date is type="date" with min set to today (note that the server
+  treats "today" as UTC). Submit is disabled while sending, and the form resets
+  on success.
+  - StatusMessage: an aria-live="polite" region for success and error messages.
+  - PaginationControls and a status filter: previous/next buttons with "page X
+  of Y", and a labelled status <select>. Changing the filter returns to page 1.
+  - Layout: responsive at 375px wide (the table either scrolls horizontally
+  inside a wrapper or switches to stacked rows; pick one and tell me why),
+  visible focus styles, and the whole app usable with the keyboard alone. Plain
+  CSS, no UI library.
+
+  Don't add vue-router or any dependency beyond Vite, Vue and Pinia without
+  asking. Don't change server/ or shared/ without asking.
+
+  Verify: typecheck, lint, format and a production build (npm run build -w
+  client). Then test by hand: a valid order appears in the table; quantity -5
+  and a past date show field errors; every allowed status change works;
+  completed orders show no buttons; the filter and pagination work together.
+  Tell me which seed rows changed so I can reseed.
+
+  When finished, give me a short explanation of each file: what it does and why
+  it belongs in that layer. Also trace how one click on "Mark as completed"
+  travels from the button to SQLite and back to the table. I need to explain
+  this in an interview.
+
+● I'll start by reading the plan, shared schemas, and server error handling so
+  the client matches the real shapes.
+
+  Read 2 files, ran 5 shell commands (ctrl+o to expand)
+
+● I've reviewed the architecture plan and the shared schemas, and found that
+  client/ is only a stub while CORS already allows localhost:5173. I'm drafting
+  the plan now. · summary
+
+● Updated plan
+  ⎿  /plan to preview
+  ⎿  Error: The user doesn't want to proceed with this tool use. The tool use
+     was rejected (eg. if it was a file edit, the new_string was NOT written to
+     the file). The user provided the following reason for the rejection:  I
+     approve the plan, but also these 2 things:
+     "setPage should clamp to 1…totalPages."
+     "Make sure loading resets in a finally, so it can't get stuck on true if
+     something unexpected throws."
+
+● I'll add both to the plan.
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-a815-build-the
+     -curious-teacup.md · /plan to edit
+     Client Part 1: Vite + Pinia setup and data layer
+
+     Context
+
+     The backend is done: GET/POST /api/orders and PATCH /api/orders/:id, with a
+     priority score on every order. client/ holds only stub files (package.json
+     with name and version, and a tsconfig.json that extends the base). This
+     step covers ARCHITECTURE_PLAN step 6, minus the router and login (there is
+     no auth). It sets up a Vite + Vue + Pinia workspace that imports
+     @smart-erp/shared the same way the server does, plus a typed HTTP layer and
+     an orders store. A temporary bare list in App.vue proves that data flows
+     from SQLite to the page. Stop after Part 1.
+
+     What the server actually sends (read from the code, not guessed)
+
+     - Success: GET → PaginatedResponse<OrderDto> = { data, meta: { page, limit,
+       total } }. POST → 201 OrderDto. PATCH → 200 OrderDto.
+     - Every error: ApiErrorBody = { error: { code: ErrorCode, message,
+       details?: { path, message }[] } }, built in error-handler.ts
+       (server/src/middleware/error-handler.ts). Detail path has no body. prefix
+       (e.g. quantity, dueDate), so it maps straight onto form field names
+       (validate.ts (server/src/middleware/validate.ts)). Statuses: 400
+       validation (including "due date in the past" from the service and
+       malformed JSON), 404 unknown id or route, 409 illegal transition, 413/415
+       body errors, 500.
+     - Shared types to reuse (no new ones are invented): OrderDto,
+       PaginatedResponse, PaginationMeta, ApiErrorBody, ApiErrorDetail,
+       ErrorCode, CreateOrderInput, ListOrdersQuery, OrderStatus,
+       PAGE_LIMIT_DEFAULT. ORDER_STATUS_TRANSITIONS and canTransitionStatus
+       already exist in order-status.ts (shared/src/order-status.ts), so Part 2
+       needs no change to shared/.
+
+     CORS: is it set up, and do we still need it?
+
+     Yes, it's set up: app.ts:33 (server/src/app.ts#L33) uses cors({ origin:
+     env.corsOrigins }), and CORS_ORIGIN defaults to http://localhost:5173. With
+     the Vite proxy, the browser only ever talks to localhost:5173. Vite
+     forwards /api to Express server-side, where CORS doesn't apply, so
+     development doesn't need it. Keep it anyway: it costs nothing, and it's
+     required as soon as the client is deployed on a different origin from the
+     API (e.g. a static host plus Render). I won't touch server/.
+
+     Dependencies (please approve)
+
+     - Runtime: vue, pinia, @smart-erp/shared: "*" (the workspace link, as in
+       server/package.json).
+     - Dev: vite, @vitejs/plugin-vue, vue-tsc, @types/node. These are the vue-ts
+       template's own tooling: the SFC compiler plugin, a type checker that
+       understands .vue files, and Node types for vite.config.ts. I'm leaving
+       out @vue/tsconfig because we extend our own tsconfig.base.json instead.
+     - Versions resolved at install: vue 3.5.x, pinia 4.1, vite 8.4, plugin-vue
+       6.1, vue-tsc 3.4. Their peer ranges accept the repo's TypeScript 6.0.3.
+       Zod is not added: it reaches the client through shared/, as it does for
+       the server.
+
+     Files (all in client/)
+
+     File: package.json
+     Purpose: Adds "type": "module" and the scripts dev (vite), build (npm
+       run typecheck && vite build), preview, and typecheck (vue-tsc
+       --noEmit -p tsconfig.json && vue-tsc --noEmit -p tsconfig.node.json),
+       which root npm run typecheck picks up.
+     ────────────────────────────────────────
+     File: tsconfig.json (extend the stub)
+     Purpose: App code: extends the base. module: ESNext, moduleResolution:
+       Bundler, lib: [ES2022, DOM, DOM.Iterable], types: ["vite/client"],
+       jsx: preserve, noEmit. Includes src/**/*.ts and src/**/*.vue.
+     ────────────────────────────────────────
+     File: tsconfig.node.json
+     Purpose: Only vite.config.ts, with Node types. There are two separate
+       noEmit projects rather than references, so no composite or
+       .tsbuildinfo is needed.
+     ────────────────────────────────────────
+     File: vite.config.ts
+     Purpose: plugin-vue. server: { port: 5173, strictPort: true, proxy: {
+       '/api': 'http://localhost:3000' } }. The target is a named constant
+       that matches the server's default PORT. strictPort keeps the dev URL
+       stable and matching the server's CORS_ORIGIN default.
+     ────────────────────────────────────────
+     File: index.html
+     Purpose: lang="en", viewport meta, title, #app, and the src/main.ts
+       module script.
+     ────────────────────────────────────────
+     File: src/env.d.ts
+     Purpose: /// <reference types="vite/client" /> plus the *.vue module
+       shim, if vue-tsc needs it.
+     ────────────────────────────────────────
+     File: src/main.ts
+     Purpose: createApp(App).use(createPinia()).mount('#app').
+     ────────────────────────────────────────
+     File: src/App.vue
+     Purpose: Temporary. Calls fetchOrders() on mount. Shows "Loading…", the
+       error message, or a bare <ul> of productName · status ·
+       priorityScore, with meta.total. Part 2 replaces it.
+     ────────────────────────────────────────
+     File: src/api/http.ts
+     Purpose: Fetch wrapper and ApiError (details below).
+     ────────────────────────────────────────
+     File: src/api/orders.api.ts
+     Purpose: listOrders, createOrder, updateOrderStatus.
+     ────────────────────────────────────────
+     File: src/stores/orders.ts
+     Purpose: Pinia setup store (details below).
+
+     No demo HelloWorld, assets or style.css: the stub gets extended rather than
+     re-scaffolded, so none of the template's sample files come in.
+
+     src/api/http.ts
+
+     export type ClientErrorCode = 'NETWORK_ERROR' | 'INVALID_RESPONSE';
+
+     export class ApiError extends Error {
+       constructor(
+         readonly status: number,            // 0 when no HTTP response arrived
+         readonly code: ErrorCode | ClientErrorCode,
+         message: string,
+         readonly details: readonly ApiErrorDetail[] = [],
+       ) { super(message); this.name = 'ApiError'; }
+     }
+
+     export function request<T>(path: string, options?: {
+       method?: 'GET' | 'POST' | 'PATCH';
+       body?: unknown;                        // JSON.stringify'd, and sets
+     Content-Type
+       query?: Record<string, string | number | undefined>;  // undefined keys
+     skipped
+     }): Promise<T>
+
+     - API_BASE = '/api'. Every request sends Accept: application/json.
+       Content-Type: application/json is only sent when there's a body.
+     - fetch rejects (server down, offline) → ApiError(0, 'NETWORK_ERROR',
+       'Could not reach the server…').
+     - Non-2xx → try res.json() and check it with a small isApiErrorBody type
+       guard. If it matches, copy status, code, message and details. If it
+       doesn't (e.g. Vite's proxy returns a 502 text page when Express isn't
+       running), → ApiError(res.status, 'INVALID_RESPONSE', 'Unexpected response
+       from the server (HTTP 502)').
+     - 2xx → res.json() as T. Success bodies aren't re-validated, for the same
+       reason dto.ts (shared/src/dto.ts) gives: the server builds them from the
+       same types.
+     - Why ClientErrorCode is a separate local union: ErrorCode in shared/ is
+       the server's contract, and these two failures never come from the server.
+       Adding them to shared/ would make the contract claim the API can send
+       them. Callers can still switch exhaustively over error.code.
+     - Why ApiError is a class: instanceof works in catch blocks, it keeps a
+       stack trace, and it's still an Error for anything generic.
+
+     src/api/orders.api.ts
+
+     listOrders(params: Partial<ListOrdersQuery> = {}):
+     Promise<PaginatedResponse<OrderDto>>  // GET /orders?…
+     createOrder(input: CreateOrderInput): Promise<OrderDto>
+                  // POST /orders
+     updateOrderStatus(id: string, status: OrderStatus): Promise<OrderDto>
+                  // PATCH /orders/:id {status}
+
+     Partial<ListOrdersQuery> reuses the shared query type, and every field is
+     optional because the server applies the defaults. The id goes through
+     encodeURIComponent. This file has no state and no Vue imports: it's only
+     the contract between URLs and types.
+
+     src/stores/orders.ts (setup-store style)
+
+     - State: orders: OrderDto[], meta: PaginationMeta | null, loading, error:
+       ApiError | null, page = 1, limit = PAGE_LIMIT_DEFAULT, statusFilter:
+       OrderStatus | undefined.
+     - Getter: totalPages = max(1, ceil(total / limit)), which Part 2's "page X
+       of Y" uses.
+     - fetchOrders(): sets loading, calls listOrders({ page, limit, status }),
+       and sets orders/meta or error. It keeps the old rows while refetching, so
+       the table doesn't flash empty. Race guard: a request counter, so only
+       the latest response is applied. If the filter changes quickly, a slower
+       earlier response can't overwrite a newer one. (An AbortController would
+       also work, but it adds AbortError handling to http.ts. A counter is 3
+       lines.)
+     - loading resets in finally, so an unexpected throw (for example, a
+       non-ApiError bug) can't leave it stuck on true. The reset is guarded by
+       the race counter: finally { if (requestId === latestRequestId)
+       loading.value = false }. If it weren't, a slow stale request finishing
+       would clear loading while a newer request is still in flight. Unexpected
+       non-ApiError throws are wrapped as ApiError(0, 'INVALID_RESPONSE', …) in
+       error, so the UI always has a message to show.
+     - setPage(n) clamps to 1…totalPages (also Math.trunc, so a fractional page
+       can't reach the server). Before the first load totalPages is 1, so the
+       clamp falls back to page 1. If the clamped page equals the current page,
+       it does nothing, so a double-click on "Next" at the last page doesn't
+       refetch. setStatusFilter(s) sets page = 1 and then fetches. Part 2's
+       controls call these, so the paging rules live in one place.
+     - createOrder(input): calls the API, then await fetchOrders(), and returns
+       the created OrderDto so the form can name it in its success message.
+     - updateStatus(id, status): calls the API, then refetches. On an ApiError
+       with status 409 or 404 it also refetches (the row is stale or gone) and
+       then rethrows.
+     - Mutation errors are rethrown, not stored in error. error describes the
+       list load. A form's field errors and a button's 409 message belong to the
+       component that triggered them. If they went into one shared slot, the
+       table's error banner would show "Quantity must be greater than 0".
+
+     Refetch vs. editing the array: I agree with refetching. The server owns
+     everything a mutation can change: sort position (dueDate), whether the row
+     still matches the status filter, meta.total, priorityScore (computed with
+     the server's now; it drops to 0 on completed), and updatedAt. Patching the
+     array by hand would mean copying the sort, filter and priority rules into
+     the client, and they would drift. The cost is one extra GET per mutation
+     (one small page) and a UI that updates after the round trip rather than
+     instantly. One visible side effect: a newly created order appears wherever
+     its due date falls, which might be on another page, so the success message
+     names it. If latency ever matters, the better move is an optimistic update
+     reconciled by the same refetch. That's an improvement for later, not now.
+
+     Verification (Part 1)
+
+     1. npm install, then npm run typecheck (shared, server and client), npm run
+        lint, npm run format:check.
+     2. Two terminals: npm run dev -w server (seed first with npm run db:seed -w
+        server if the DB is empty) and npm run dev -w client.
+     3. curl.exe http://localhost:5173/api/orders?limit=3 returns the seeded
+        orders through the proxy. curl.exe
+        "http://localhost:5173/api/orders?limit=999" shows the 400 { error: {
+        code, details } } shape the ApiError parser expects.
+     4. npm run build -w client as a smoke check that Vite resolves shared/'s TS
+        source and Zod.
+     5. You open http://localhost:5173 and see the seeded orders with priority
+        scores in the temporary list. I can't drive a browser from here.
+        Stopping Express should show the "Could not reach the server" /
+        INVALID_RESPONSE path.
+
+     Part 1 changes no data, so no reseed is needed.
+
+     Part 2 preview (not implemented until you approve Part 1)
+
+     - The transition rules are exported from shared/
+       (ORDER_STATUS_TRANSITIONS), so OrderStatusButton reads them directly,
+       with no change to shared/.
+     - Responsive table: a horizontal-scroll wrapper (overflow-x: auto,
+       focusable with tabindex="0", role="region" and an aria-label). README
+       already records card layout as a future improvement, and a real <table>
+       keeps its header and cell associations for screen readers.
+     - Date min = toIsoDate(new Date()) from shared/, which gives the UTC date
+       the server checks against.
+
+     Recommendations (not implementing)
+
+     - A root npm run dev that starts both workspaces needs concurrently (a new
+       dependency). npm run dev --workspaces runs them one after another and
+       would block on the server's watcher. For now: two terminals.
+     - VITE_API_BASE_URL for a deployed build on a separate origin.
+     - Vitest store test with a mocked orders.api (ARCHITECTURE_PLAN step 7).
+
+● Plan approved with your two additions. Installing dependencies first.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● That's a known npm bug when you pass a workspace package spec to install -w.
+  I'll write the dependencies into client/package.json directly and run a plain
+  npm install.
+
+  Read 2 files (ctrl+o to expand)
+
+● Write(client\package.json)
+  ⎿  Added 19 lines, removed 1 line
+       2    "name": "@smart-erp/client",
+       3    "version": "0.1.0",
+       4    "private": true,
+       5 -  "description": "Vue 3 production order dashboard"            
+       5 +  "description": "Vue 3 production order dashboard",           
+       6 +  "type": "module",                                            
+       7 +  "scripts": {                                                 
+       8 +    "dev": "vite",                                             
+       9 +    "build": "npm run typecheck && vite build",                
+      10 +    "preview": "vite preview",                                 
+      11 +    "typecheck": "vue-tsc --noEmit -p tsconfig.json && vue-tsc 
+         +--noEmit -p tsconfig.node.json"                                
+      12 +  },                                                           
+      13 +  "dependencies": {                                            
+      14 +    "@smart-erp/shared": "*",                                  
+      15 +    "pinia": "^4.1.0",                                         
+      16 +    "vue": "^3.5.47"                                           
+      17 +  },                                                           
+      18 +  "devDependencies": {                                         
+      19 +    "@types/node": "^24.19.4",                                 
+      20 +    "@vitejs/plugin-vue": "^6.1.1",                            
+      21 +    "vite": "^8.4.1",                                          
+      22 +    "vue-tsc": "^3.4.0"                                        
+      23 +  }                                                            
+      24  }
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Installed cleanly. Now the config files.
+
+● Write(client\tsconfig.json)
+  ⎿  Added 10 lines, removed 1 line
+       1  {
+       2    "extends": "../tsconfig.base.json",
+       3 -  "include": ["src"]                                           
+       3 +  "compilerOptions": {                                         
+       4 +    "module": "ESNext",                                        
+       5 +    "moduleResolution": "Bundler",                             
+       6 +    "lib": ["ES2022", "DOM", "DOM.Iterable"],                  
+       7 +    "types": ["vite/client"],                                  
+       8 +    "jsx": "preserve",                                         
+       9 +    "useDefineForClassFields": true,                           
+      10 +    "noEmit": true                                             
+      11 +  },                                                           
+      12 +  "include": ["src/**/*.ts", "src/**/*.vue"]                   
+      13  }
+
+● Write(client\tsconfig.node.json)
+  ⎿  Wrote 11 lines to client\tsconfig.node.json
+       1 {
+       2   "extends": "../tsconfig.base.json",
+       3   "compilerOptions": {
+       4     "module": "ESNext",
+       5     "moduleResolution": "Bundler",
+       6     "lib": ["ES2023"],
+       7     "types": ["node"],
+       8     "noEmit": true
+       9   },
+      10   "include": ["vite.config.ts"]
+     … +1 line (ctrl+o to expand)
+
+● Write(client\vite.config.ts)
+  ⎿  Wrote 19 lines to client\vite.config.ts
+       1 import vue from '@vitejs/plugin-vue';
+       2 import { defineConfig } from 'vite';
+       3
+       4 /** Express in development; matches the server's default PORT (s
+         erver/.env.example). */
+       5 const API_PROXY_TARGET = 'http://localhost:3000';
+       6
+       7 export default defineConfig({
+       8   plugins: [vue()],
+       9   server: {
+     … +10 lines (ctrl+o to expand)
+
+● Write(client\index.html)
+  ⎿  Wrote 12 lines to client\index.html
+       1 <!doctype html>
+       2 <html lang="en">
+       3   <head>
+       4     <meta charset="UTF-8" />
+       5     <meta name="viewport" content="width=device-width, initial-s
+         cale=1.0" />
+       6     <title>Production Orders · Smart ERP</title>
+       7   </head>
+       8   <body>
+       9     <div id="app"></div>
+     … +3 lines (ctrl+o to expand)
+
+● Write(client\src\main.ts)
+  ⎿  Wrote 5 lines to client\src\main.ts
+      1 import { createPinia } from 'pinia';
+      2 import { createApp } from 'vue';
+      3 import App from './App.vue';
+      4
+      5 createApp(App).use(createPinia()).mount('#app');
+
+● Now the API layer.
+
+● Write(client\src\api\http.ts)
+  ⎿  Wrote 124 lines to client\src\api\http.ts
+       1 // The only module that calls fetch. It speaks JSON both ways an
+         d turns every failure into an
+       2 // ApiError, so callers handle one error type whatever went wron
+         g (HTTP error, network down,
+       3 // or a response that isn't the server's JSON).
+       4 import type { ApiErrorBody, ApiErrorDetail, ErrorCode } from '@s
+         mart-erp/shared';
+       5
+       6 /** Same-origin path; Vite proxies it to Express in development.
+          */
+     … +118 lines (ctrl+o to expand)
+
+● Write(client\src\api\orders.api.ts)
+  ⎿  Wrote 30 lines to client\src\api\orders.api.ts
+       1 // Orders endpoints as typed functions: the single place that kn
+         ows the URLs and the request and
+       2 // response types. No state and no Vue, so the store (or a test)
+          can call these directly.
+       3 import type {
+       4   CreateOrderInput,
+       5   ListOrdersQuery,
+       6   OrderDto,
+       7   OrderStatus,
+       8   PaginatedResponse,
+     … +22 lines (ctrl+o to expand)
+
+● Now I'm moving on to the shared error helper and the store. I changed the plan
+  slightly: unexpected non-ApiError throws now get their own UNEXPECTED_ERROR
+  code rather than INVALID_RESPONSE. · summary
+● Update(client\src\api\http.ts)
+  ⎿  Added 1 line, removed 1 line
+      10   * Failures detected in the browser, which the server never sen
+          ds. Kept out of shared/'s
+      11   * ErrorCode so the API contract doesn't claim the server can r
+          eturn them.
+      12   */
+      13 -export type ClientErrorCode = 'NETWORK_ERROR' | 'INVALID_RESPON
+         -SE';                                                           
+      13 +export type ClientErrorCode = 'NETWORK_ERROR' | 'INVALID_RESPON
+         +SE' | 'UNEXPECTED_ERROR';                                      
+      14 
+      15  export class ApiError extends Error {
+      16    constructor(
+
+● Update(client\src\api\http.ts)
+  ⎿  Added 12 lines
+      26    }
+      27  }
+      28 
+      29 +/**                                                            
+      30 + * Normalises anything caught in a catch block to an ApiError, 
+         +so UI code always has a code and a                             
+      31 + * message to show. Anything that isn't already an ApiError is 
+         +a client-side bug, not a server reply.                         
+      32 + */                                                            
+      33 +export function asApiError(error: unknown): ApiError {         
+      34 +  if (error instanceof ApiError) {                             
+      35 +    return error;                                              
+      36 +  }                                                            
+      37 +  console.error(error);                                        
+      38 +  return new ApiError(0, 'UNEXPECTED_ERROR', 'Something went wr
+         +ong. Please try again.');                                      
+      39 +}                                                              
+      40 +                                                               
+      41  export type HttpMethod = 'GET' | 'POST' | 'PATCH';
+      42  export type QueryParams = Record<string, string | number | unde
+          fined>;
+      43 
+
+● Write(client\src\stores\orders.ts)
+  ⎿  Wrote 152 lines to client\src\stores\orders.ts
+       1 // Orders state for the dashboard: the current page of orders, i
+         ts pagination metadata and the
+       2 // list query (page, limit, status filter). Components read stat
+         e from here and change it only
+       3 // through these actions, which call orders.api; nothing in the
+         UI calls the API directly.
+       4 import {
+       5   PAGE_LIMIT_DEFAULT,
+       6   type CreateOrderInput,
+       7   type OrderDto,
+     … +145 lines (ctrl+o to expand)
+
+● Write(client\src\App.vue)
+  ⎿  Wrote 28 lines to client\src\App.vue
+       1 <script setup lang="ts">
+       2 // TEMPORARY (Part 1): a bare list that proves orders flow SQLit
+         e → API → store → page.
+       3 // Part 2 replaces it with OrderTable, OrderForm and the other c
+         omponents.
+       4 import { onMounted } from 'vue';
+       5 import { useOrdersStore } from './stores/orders';
+       6
+       7 const store = useOrdersStore();
+       8
+     … +20 lines (ctrl+o to expand)
+
+● Running typecheck, lint and format (without an env.d.ts shim first, since
+  vue-tsc may not need one).
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint pass, and no shim was needed. Format flags only
+  docs/AI_USAGE_LOG.md, which I didn't touch. Checking whether it's a
+  pre-existing issue:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The log file's formatting issue was already committed (it isn't modified in
+  the working tree), so I'll leave your file alone. All of client/ passes
+  Prettier. Next I'll start both dev servers.
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+● Both servers are up. Checking the proxy, the error shape and that Vite
+  compiles the app modules (including shared/):
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The proxy check passes, and the 400 body matches what isApiErrorBody expects.
+  The total of 11 against 10 seed rows means an earlier test order is still in
+  the DB, so I'm running the production build next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Build passes (74.5 kB, 29.5 kB gzipped). Now I'll stop Express and see what
+  the proxy returns, to confirm the fallback path in toApiError:
+
+● Stop Task
+  ⎿  npm run dev -w server · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Stopping the task killed npm, but on Windows the tsx child (PID 11740) kept
+  running and still holds port 3000. That port was free before I started, so the
+  process is mine. Killing it:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● With Express down, Vite returns an empty 502, which toApiError turns into an
+  INVALID_RESPONSE error. I'm stopping Vite and its child process now so neither
+  port stays blocked for your npm run dev. · summary
+
+● Stop Task
+  ⎿  npm run dev -w client · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Part 1 is done and stopped for your review. Typecheck, lint, the production
+  build and the curl checks all pass. I couldn't open a browser, so the last
+  check is yours: run npm run dev -w server and npm run dev -w client in two
+  terminals, open http://localhost:5173, and you should see the orders with
+  their priority scores.
+
+  Results
+  - Typecheck: shared, server and client all pass.
+  - Lint: passes.
+  - Format: client/ is clean. docs/AI_USAGE_LOG.md fails the check, but it was
+    already like that in the last commit and I didn't touch it. Running npm run
+    format fixes it.
+  - Build: npm run build -w client passes and gives a 74.5 kB bundle (29.5 kB
+    gzipped). Vite reads shared/'s TypeScript directly, the same way the server
+    does.
+  - Proxy: GET /api/orders through port 5173 returns the orders. A bad request
+    (?limit=999) comes back as { error: { code, message, details: [{ path:
+    "limit", … }] } }, which is the shape http.ts expects.
+  - Express down: Vite answers with a 502 and an empty body, and http.ts turns
+    that into INVALID_RESPONSE "Unexpected response from the server (HTTP 502)".
+
+  CORS: the server already has it, allowing http://localhost:5173. Development
+  doesn't need it, because the browser only talks to Vite and Vite forwards /api
+  to Express. Keep it for when the client is deployed on a different address
+  from the API.
+
+  Your two additions
+  - setPage clamps to 1…totalPages and drops fractions. It ignores non-numbers,
+    and does nothing if the page doesn't change.
+  - loading resets in a finally block. Only the newest request can clear it, so
+    an older request finishing can't switch it off while a newer one is still
+    loading.
+
+  Where I went beyond the plan (please check)
+  1. Rows can drop off the last page. For example, you filter by pending, move
+     the only pending order on the last page to in_progress, and the refetch
+     then finds that page empty. fetchOrders now goes back to the new last page
+     in that case, which is the same rule as your clamp. It's a few lines in
+     orders.ts (client/src/stores/orders.ts) and easy to remove.
+  2. Unexpected errors get their own code. I added UNEXPECTED_ERROR instead of
+     labelling a client-side bug as INVALID_RESPONSE. It comes from a small
+     asApiError() helper in http.ts (client/src/api/http.ts), which Part 2's
+     form and status button will reuse in their error handling.
+  3. No src/env.d.ts. vue-tsc handled .vue imports without it.
+  4. Dependencies were added by hand. npm install -w client @smart-erp/shared
+     hits an npm bug ("Cannot read properties of null"), so I wrote the
+     dependencies into client/package.json and ran a plain npm install. The
+     versions installed were vue 3.5.47, pinia 4.1.0, vite 8.4.1, plugin-vue
+     6.1.1, vue-tsc 3.4.0 and @types/node 24.19.4.
+
+  Data: Part 1 changed no data. The database has 11 orders while the seed
+  creates 10, so one is left over from your earlier POST testing. Reseed (npm
+  run db:seed -w server) before Part 2 if you want a clean starting point.
+
+  I stopped both dev servers. On Windows, stopping npm left its child processes
+  holding ports 3000 and 5173, so I ended those too and both ports are free.
+
+  Files to commit:
+  - client/package.json
+  - tsconfig.json (client/tsconfig.json)
+  - tsconfig.node.json (client/tsconfig.node.json)
+  - vite.config.ts (client/vite.config.ts)
+  - index.html (client/index.html)
+  - main.ts (client/src/main.ts)
+  - App.vue (client/src/App.vue) (temporary)
+  - http.ts (client/src/api/http.ts)
+  - orders.api.ts (client/src/api/orders.api.ts)
+  - orders.ts (client/src/stores/orders.ts)
+  - package-lock.json
+
+  I'll give the per-file explanations and the click-to-SQLite walkthrough at the
+  end of Part 2, as you asked.
+
+  Recommendations (not implemented):
+  - When the proxy returns 502, 503 or 504, show "The API server isn't
+    responding" instead of the generic HTTP 502 message.
+  - Add a root npm run dev that starts both servers. That needs concurrently, a
+    new dependency, so I'd need your OK.
