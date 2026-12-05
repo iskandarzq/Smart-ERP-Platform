@@ -96,6 +96,12 @@ async function onStatusChange(order: OrderDto, target: OrderStatus): Promise<voi
 
 <style scoped>
 .table-scroll {
+  /*
+   * Positioned so absolutely positioned descendants (the .visually-hidden texts in the Actions
+   * column) are placed and clipped inside this box. Otherwise they're positioned against the page,
+   * escape the scroll clipping, and widen the whole page on narrow screens.
+   */
+  position: relative;
   overflow-x: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius);

@@ -80,11 +80,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/*
+ * minmax(0, 1fr), not the default `auto` column: an auto grid column can't shrink below the
+ * widest content inside it, and that includes the table's min-width even though the table sits
+ * in a scroll box. The page would grow to the table's width instead of the box scrolling.
+ */
 .app {
   max-width: 72rem;
   margin: 0 auto;
   padding: var(--space-4);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 
@@ -94,6 +100,7 @@ onMounted(() => {
 
 .app__main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
 
