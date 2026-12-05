@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { toIsoDate } from './iso-date';
 import { ORDER_STATUSES } from './order-status';
 
 export const PRODUCT_NAME_MAX_LENGTH = 120;
@@ -44,6 +45,20 @@ export const createOrderSchema = z.strictObject({
     .max(QUANTITY_MAX, `Quantity must be at most ${QUANTITY_MAX.toLocaleString('en-US')}`),
   dueDate: z.iso.date('Due date must be a valid date in YYYY-MM-DD format'),
 });
+
+export const DUE_DATE_PAST_MESSAGE = 'Due date cannot be in the past';
+
+/**
+ * The "not in the past" rule for new orders, kept out of createOrderSchema because it depends on
+ * the current date; callers pass `now` so the result stays deterministic. The server enforces it,
+ * and the client runs it before sending so every field error shows at once.
+ *
+ * Today counts as valid. Plain string comparison is safe because zero-padded YYYY-MM-DD sorts in
+ * date order; "today" is the UTC date, as everywhere else in the app.
+ */
+export function isDueDateInPast(dueDate: string, now: Date): boolean {
+  return dueDate < toIsoDate(now);
+}
 
 export const updateOrderStatusSchema = z.strictObject({
   status: orderStatusSchema,
