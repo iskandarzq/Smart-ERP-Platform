@@ -1,0 +1,409 @@
+
+> <ide_selection>The user selected the lines 1 to 405 from
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md:
+  # AI Usage Transparency
+
+  - Architecture diagram (Drew it manually, AI pointed at improvements and
+  errors)
+  - Git commands (I manually input git commands, AI helps with errors)
+  - Written documents (Design choices and reasoning are typed with hand, AI
+  helps with drafting, formatting and wording)
+  - Planning (Used AI for folder structure and order of implementation)
+  - Coding (Used AI to generate code, edit code by hand and chose optimal
+  implementation options to best fit requirements)
+
+  ### 1. Architecture review (Claude Code, plan mode)
+
+  **Asked:** read @docs/CLAUDE.md and @docs/BRIEF.md . Review my planned
+  architecture @docs/Architecture.png against the brief: point out any
+  requirements I have missed, risks, or anything you would structure
+  differently. Propose a professional structure for server/ and client/ to set
+  up for proper implementation. Don't implement any code yet.
+
+  **AI Recommendation:** Procured a plan to set up the project in a
+  professional manner.
+
+  **My decisions:** Decided that Zod Schemas, OrderStatus enum and DTO types
+  live in shared workspace to keep validation consistent. Ensured that JWT auth
+  is only for seeded login, without requiring a dedicated login feature.
+
+  **Verified by:** Read each suggestion each brief, checked .gitignore using
+  git status
+
+  ### 2. Root Tooling (Claude Code, manual mode)
+
+  **Asked:** Implement step 1 only (root tooling, workspaces, tsconfig base,
+  fixed .gitignore, git init). Stop when done."
+
+  **AI Produced:** Proceeded to implement step 1 of plan, mostly config files
+  and json (full log can be seen in @ai-logs/01-architecture-review.txt)
+
+  **What I changed / checked:** Checked the files it implemented, checked if
+  bash commands it used was necessary or not
+
+  ### 3. Shared Schemas and types (Claude Code, manual mode)
+
+  **Asked:** Continue with the second step of the @docs/ARCHITECTURE_PLAN.md
+  for shared schemas and types. Wait for me to approve design decisions."
+
+  **AI Output 1:** Asked me different design decision it had to confirm with me
+  before implementation.
+
+  **My Response 1:**
+
+  - 1. Yes I agree with this rule set
+    2. Go ahead with making the codes for each status lowercase.
+    3. I believe it is sensible for this rule to be kept out of the schema,
+  however, you do not need to implement the Clock from the plan, as i think
+  passing now as a function parameter gives the same testability.
+    4. I will go with Option A for now,
+  ──── (337 lines hidden) ─────────────────────────────────────────────────────
+  Setup:
+
+  - Check server/package.json's module system and pick the Jest setup that
+  matches it (ts-jest, or the ESM route). Explain the choice, and keep the
+  config as simple as possible.
+  - Get one trivial test passing first (GET /api/health → 200) before writing
+  anything else.
+  - Integration tests use createApp with an in-memory SQLite database
+  (":memory:") through the existing container/buildContainer, so they never
+  touch server/data. Each test file gets a fresh database.
+  - Add "test" scripts to server/package.json and the root package.json.
+
+  Tests:
+
+  1. Unit, priority score: completed → 0; overdue scores the same as due today;
+  the score stays within 0–100; a larger quantity scores higher. Use a fixed
+  `now`.
+  2. Unit, OrderService with a fake repository (no SQLite): create with a past
+  due date → ValidationError on "dueDate"; updateStatus on an unknown id →
+  NotFoundError; an illegal transition → InvalidStatusTransitionError.
+  3. Integration (Supertest): POST valid → 201 with status "pending" and a
+  priorityScore; quantity -5 → 400 with path "quantity"; an extra body key →
+  400; GET returns the created order with correct meta; PATCH an allowed
+  transition → 200; unknown id → 404; malformed id → 400; illegal transition →
+  409.
+  4. Concurrency: two simultaneous PATCHes moving the same pending order to
+  in_progress → exactly one 200 and one 409. Explain honestly what this proves,
+  given that better-sqlite3 is synchronous.
+
+  Don't change any behaviour in src/ to make a test pass. If a test reveals a
+  bug, stop and tell me. Use only existing dependencies plus jest, supertest,
+  their @types and whatever the chosen TS setup needs, and list them for
+  approval.
+
+  Verify: npm test passes from the root, plus typecheck, lint and format. Tell
+  me how long the suite takes to run.
+
+  When finished, give me a short explanation of each test file: what it checks
+  and why it's a unit or an integration test. I need to explain this in an
+  interview.
+
+  **AI Output 1:** Plan was quite short, so AI did not have design decision to
+  ask.
+
+  **My Response 1:**
+
+  - 1. Approved the given plan by Claude, and set it to manually approve and
+  edit changes.
+
+  - **AI Output 2:** Ai proceeded with its plan to develop the the testing for
+  the backend of the app using Jest (full log found in
+  docs/ai-logs/11-app-testing.txt)
+
+  **What I changed / checked:**
+
+  - Checked that the test passed, and all of them succeeded. No bugs found,
+  Typecheck and lint are clean.
+
+
+  This may or may not be related to the current task.</ide_selection>
+
+> Add one test that proves the status update is atomic, as you recommended in
+  the testing step. No plan needed, but don't change anything in src/.
+
+  Test SqliteOrderRepository.updateStatus directly on a fresh in-memory
+  database (reuse the test helper's setup):
+  1. Create a pending order.
+  2. Call updateStatus to move it to in_progress, expecting the current status
+  to be pending → returns the updated order.
+  3. Call updateStatus again with the same expectation (pending), as a second
+  request that read the status before the first one wrote it → returns null.
+  4. The stored row is still in_progress, and updated_at is unchanged from
+  step 2.
+
+  Read the real updateStatus signature first; don't guess it. Explain in the
+  file's header comment why this test would fail if the repository did a
+  separate read and then a write, unlike the concurrency test.
+
+  Then update README.md: the test count and file count in the Testing section,
+  add a row for the new file to the testing table, and remove the "A test that
+  proves the atomic update" row from Future improvements.
+
+  Verify: npm test, typecheck, lint and format.
+
+  Searched for 3 patterns, read 5 files, ran 1 shell command (ctrl+o to expand)
+
+● Updated plan
+  ⎿  /plan to preview
+
+● Plan mode is on, so I've drafted a short plan for your approval: a shared test
+  DB helper, a new integration test for the four-step order flow, and three
+  README edits. The test can't catch a read-then-write race inside a single
+  process, since nothing can interleave there. · summary
+
+● Approved Claude's plan
+  ⎿  Plan saved to:
+     C:\Users\User\.claude\plans\pasted-content-id-eaa6-add-one-mutable-panda.md
+     · /plan to edit
+     Atomic status update test
+
+     Context
+
+     The concurrency test (server/test/integration/orders.concurrency.test.ts)
+     can't prove atomicity: better-sqlite3 is synchronous, so the two requests
+     never interleave. This adds one test that forces the bad interleaving by
+     calling SqliteOrderRepository.updateStatus directly with a stale
+     expectation. Nothing in src/ changes.
+
+     Real signature (server/src/modules/orders/sqlite-order.repository.ts:145):
+     updateStatus(id, status, expectedStatuses: readonly OrderStatus[], now:
+     Date): Promise<Order | null>. It sets updated_at from now and returns null
+     when the id is missing or the status isn't in expectedStatuses.
+
+     Changes
+
+     1. server/test/helpers/test-app.ts: extract the DB setup
+
+     Add export function createTestDb(): Db (openDatabase(IN_MEMORY_DB_PATH) +
+     runMigrations(db)), and have createTestApp() call it. This way both helpers
+     share the setup instead of copying it. Behaviour stays the same.
+
+     2. New server/test/integration/sqlite-order.repository.test.ts
+
+     - beforeEach: db = createTestDb(), repo = new SqliteOrderRepository(db).
+       afterEach: db.close().
+     - Fixed times: CREATED_AT, FIRST_WRITE, STALE_WRITE (distinct ISO
+       instants), so a changed updated_at is visible.
+     - One it:
+       a. repo.create({ productName, quantity, dueDate }, CREATED_AT) → pending
+          order.
+       b. updateStatus(id, 'in_progress', ['pending'], FIRST_WRITE) → returns
+          the order with status: 'in_progress' and updatedAt ===
+          FIRST_WRITE.toISOString().
+       c. updateStatus(id, 'in_progress', ['pending'], STALE_WRITE) → null.
+       d. repo.findById(id) → still in_progress, and updatedAt is still
+          FIRST_WRITE (not STALE_WRITE).
+     - Header comment covers:
+       - Call 3 stands in for request B, which read pending before A wrote. B's
+         stale read is passed in as expectedStatuses. That makes the
+         interleaving happen on every run, which the concurrency test's
+         scheduling can't do.
+       - In a read-then-write design, the check runs against a value read
+         earlier, and the write is unconditional (UPDATE ... WHERE id = ?). B's
+         write would then succeed: call 3 would return an order instead of null,
+         and updated_at would become STALE_WRITE. Both assertions fail.
+       - Unlike the concurrency test, nothing depends on timing. The test pins
+         the contract that the write itself enforces the precondition (WHERE ...
+         AND status IN (...)).
+       - Honest limit: a version that re-reads inside updateStatus right before
+         writing would still pass in one process, because nothing can run
+         between two synchronous statements. The test guards the
+         conditional-write contract, not every possible implementation.
+     - Classified as integration: it uses real SQLite and real SQL, with no
+       HTTP.
+
+     3. README.md (Testing + Future improvements only; leave the user's other
+     uncommitted edits alone)
+
+     - "24 tests in 5 files" → "25 tests in 6 files". First I'll confirm the
+       current count from the npm test output.
+     - Add a row: integration/sqlite-order.repository.test.ts | Integration | "A
+       status change based on an out-of-date read is rejected (returns null)
+       and leaves the stored row and updated_at untouched"
+     - Remove the "A test that proves the atomic update" row from Future
+       improvements.
+
+     Verification
+
+     npm test (root), npm run typecheck, npm run lint, npm run format:check. Run
+     Prettier on the changed files if the check fails.
+
+     Recommendations (not implemented unless approved)
+
+     - Once this test exists, two passages say atomicity has no test: the
+       concurrency test's header ("forcing an interleaving needs a test that…")
+       and README's "What the concurrency test does and doesn't prove"
+       paragraph. Each could get a one-line pointer to the new test.
+
+● Update(server\test\helpers\test-app.ts)
+  ⎿  Added 7 lines, removed 1 line
+      12    db: Db;
+      13  }
+      14 
+      15 -export function createTestApp(): TestApp {                     
+      15 +/** A fresh, migrated in-memory database. Close it in afterEach
+         +. */                                                           
+      16 +export function createTestDb(): Db {                           
+      17    const db = openDatabase(IN_MEMORY_DB_PATH);
+      18    runMigrations(db);
+      19 +  return db;                                                   
+      20 +}                                                              
+      21 +                                                               
+      22 +export function createTestApp(): TestApp {                     
+      23 +  const db = createTestDb();                                   
+      24    // A plain object instead of process.env, so a developer's .e
+          nv can never leak into tests.
+      25    const env = loadEnv({ NODE_ENV: 'test', DB_PATH: IN_MEMORY_DB
+          _PATH });
+      26    const { app } = buildContainer({ env, db });
+
+● Write(server\test\integration\sqlite-order.repository.test.ts)
+  ⎿  Wrote 67 lines to
+     server\test\integration\sqlite-order.repository.test.ts
+      1 // Integration test: SqliteOrderRepository.updateStatus against a
+         real (in-memory) SQLite database.
+      2 //
+      3 // What this proves: a status change based on an out-of-date read
+         is rejected by the write itself.
+      4 // The second updateStatus call stands in for request B, which re
+        ad the order as `pending` before
+      5 // request A moved it to `in_progress`. B's stale read is passed
+        in as `expectedStatuses`, so the
+      6 // interleaving "B reads, A writes, B writes" happens on every ru
+     … +62 lines (~3 KB) (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 25 tests pass in 6 files, so the README count was 24 in 5 before. Now the
+  README:
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      218  npm test
+      219  ```
+      220 
+      221 -24 tests in 5 files, about 2–6 seconds. Integration tests run 
+          -against a fresh                                               
+      221 +25 tests in 6 files, about 2–6 seconds. Integration tests run 
+          +against a fresh                                               
+      222  in-memory SQLite database for each test, so they never touch `
+           server/data`.
+      223 
+      224  | File                                      | Type        | Wh
+           at it checks
+                                                  |
+
+● Update(README.md)
+  ⎿  Added 1 line
+      227  | `unit/order.service.test.ts`              | Unit        | Pa
+           st due date rejected, unknown id → not found, illegal transiti
+           on rejected. Uses a fake repository     |
+      228  | `integration/orders.test.ts`              | Integration | Re
+           al HTTP requests through every layer: 201, 400, 404 and 409 ca
+           ses, plus pagination metadata           |
+      229  | `integration/orders.concurrency.test.ts`  | Integration | Tw
+           o simultaneous status changes on one order: exactly one 200 an
+           d one 409                               |
+      230 +| `integration/sqlite-order.repository.test.ts` | Integration 
+          +| A status change based on an out-of-date read is rejected (re
+          +turns null) and leaves the stored row and `updated_at` untouch
+          +ed |                                                          
+      231  | `integration/health.test.ts`              | Integration | `G
+           ET /api/health` → 200
+                                                   |
+      232 
+      233  **What the concurrency test does and doesn't prove:** it prove
+           s the behaviour a
+
+● Update(README.md)
+  ⎿  Removed 1 line
+      305  | Optimistic concurrency (client sends `updatedAt`)        | A
+            change based on an out-of-date view is rejected even when the
+            transition itself is legal       | The atomic update already
+           blocks illegal moves; the error handler already supports 409,
+           so it's a small addition                                    |
+      306  | Sort orders by priority score (`sort=priority`)          | M
+           anagers could see the most urgent orders first across all page
+           s                                 | The score is computed per
+           row in TypeScript; sorting across pages would mean repeating t
+           he formula in SQL (`julianday`) and testing that both match |
+      307  | Frontend tests (Vitest + Vue Test Utils)                 | W
+           ould cover the form's error messages and which status buttons
+           appear                            | Backend tests were the bri
+           ef's requirement; the frontend was checked by hand
+                                                                        |
+      308 -| A test that proves the atomic update                     | W
+          -ould fail if the update were ever changed to read-then-write  
+          -                                  | Needs the repository teste
+          -d directly or forced to pause between calls                   
+          -                                                            | 
+      308  | "Overdue" tag in the due-date column                     | M
+           akes late orders stand out without reading dates
+                                             | The priority score already
+            ranks them highest
+                                                                        |
+      309  | Card layout for the order table on mobile                | E
+           asier to read on small screens
+                                             | A horizontally scrollable
+           table meets the responsive requirement and keeps table semanti
+           cs                                                          |
+      310  | Page-size selector (10 / 20 / 50)                        | L
+           ets users see more orders at once
+                                             | The default page size is e
+           nough for the demo data
+                                                                        |
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint pass. Prettier flags README.md, so I'll check whether my
+  edits caused that or whether it was already there:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I didn't change anything in src/. All checks pass except the Prettier check on
+  README.md, which fails because of your uncommitted README edits.
+
+  Results:
+  - npm test: 25 tests in 6 files, all passing, in about 2.9 s.
+  - Typecheck and lint: clean.
+  - Format check: README.md fails. The committed version passes, so this comes
+    from your uncommitted edits. Prettier wants to re-align the commands, API
+    and data-model tables, expand the one-line JSON error example to several
+    lines, and remove a blank line. My new testing-table row needs re-aligning
+    too. I didn't run --write, because it would also reformat your sections,
+    including the JSON example. If you're happy with that, run npx prettier
+    --write README.md.
+
+  Changes:
+  - test-app.ts (server/test/helpers/test-app.ts): added createTestDb() (opens
+    the in-memory database and runs migrations). createTestApp() now uses it, so
+    the new test shares the same setup.
+  - sqlite-order.repository.test.ts
+    (server/test/integration/sqlite-order.repository.test.ts) (new): your four
+    steps. It uses three fixed times (created, first update, second update), so
+    step 4 can check that updated_at still holds the first update's time.
+  - README.md: "25 tests in 6 files", a new row in the testing table, and the "A
+    test that proves the atomic update" row removed from Future improvements.
+
+  How the test works: the second updateStatus call stands in for a request that
+  read pending before the first one wrote. That stale read is passed in as the
+  expected status, so the bad ordering happens on every run. The concurrency
+  test can't force that ordering, because better-sqlite3 is synchronous and each
+  request finishes before the other starts.
+
+  If the status check used a value read earlier and the write were a plain
+  UPDATE ... WHERE id = ?, the second call would return an order instead of
+  null. updated_at would also change, so the test would fail. The header comment
+  also says what it can't catch: a version that reads the row and writes it
+  within the same updateStatus call would still pass, because inside one process
+  nothing can run between those two steps.
+
+  I haven't seen it fail: that would need a temporary change to src/, which you
+  ruled out.
+
+  Recommendation (not done): two places still say there's no test for atomicity.
+  One is the last sentence of the concurrency test's header
+  (server/test/integration/orders.concurrency.test.ts#L13-L14). The other is
+  README's "What the concurrency test does and doesn't prove" paragraph. Each
+  could get a one-line pointer to the new test.
