@@ -4,8 +4,8 @@
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "lib": ["ES2022"],
-    "types": ["node"],
+    "types": ["node", "jest"],
     "noEmit": true
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }

@@ -321,7 +321,7 @@ Number 6 involves opening console on browser and typing"
 "const orders = document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('orders');
 orders.limit = 3;
 orders.fetchOrders();"
-Number 8 involves setting browser width to iPhone SE (375 x 667) throug device toolbar.
+Number 8 involves setting browser width to iPhone SE (375 x 667) through device toolbar.
 
 **My Response 4:**
 "alright thanks i can confirm step 6, but step 8 im still quite confused. when setting dimensions to iphone, i only see a portion of ui, and must scroll and use arrow keys to move around and see it, is it meant to look like this?". I was able to confirm check 6, but ran into a problem with check 8, as the UI was not properly fitted into the low resolution for iPhone SE.
@@ -344,3 +344,36 @@ Number 8 involves setting browser width to iPhone SE (375 x 667) throug device t
    7. Stopping server will show getaway message for retry button.
    8. Website is able to fit low resolution mobile interface
    9. Website is able to be navigated using tab key without a mouse.
+
+
+### 11. Frontend Development (Claude Code, plan + manual mode)
+
+- **Asked:** Set up backend tests with Jest + Supertest (the brief requires Jest or Mocha and at least two tests). Plan first and wait for my approval, the same as before.
+
+Setup:
+- Check server/package.json's module system and pick the Jest setup that matches it (ts-jest, or the ESM route). Explain the choice, and keep the config as simple as possible.
+- Get one trivial test passing first (GET /api/health → 200) before writing anything else.
+- Integration tests use createApp with an in-memory SQLite database (":memory:") through the existing container/buildContainer, so they never touch server/data. Each test file gets a fresh database.
+- Add "test" scripts to server/package.json and the root package.json.
+
+Tests:
+1. Unit, priority score: completed → 0; overdue scores the same as due today; the score stays within 0–100; a larger quantity scores higher. Use a fixed `now`.
+2. Unit, OrderService with a fake repository (no SQLite): create with a past due date → ValidationError on "dueDate"; updateStatus on an unknown id → NotFoundError; an illegal transition → InvalidStatusTransitionError.
+3. Integration (Supertest): POST valid → 201 with status "pending" and a priorityScore; quantity -5 → 400 with path "quantity"; an extra body key → 400; GET returns the created order with correct meta; PATCH an allowed transition → 200; unknown id → 404; malformed id → 400; illegal transition → 409.
+4. Concurrency: two simultaneous PATCHes moving the same pending order to in_progress → exactly one 200 and one 409. Explain honestly what this proves, given that better-sqlite3 is synchronous.
+
+Don't change any behaviour in src/ to make a test pass. If a test reveals a bug, stop and tell me. Use only existing dependencies plus jest, supertest, their @types and whatever the chosen TS setup needs, and list them for approval.
+
+Verify: npm test passes from the root, plus typecheck, lint and format. Tell me how long the suite takes to run.
+
+When finished, give me a short explanation of each test file: what it checks and why it's a unit or an integration test. I need to explain this in an interview.
+
+**AI Output 1:** Plan was quite short, so AI did not have design decision to ask.
+
+**My Response 1:**
+- 1. Approved the given plan by Claude, and set it to manually approve and edit changes.
+
+- **AI Output 2:** Ai proceeded with its plan to develop the the testing for the backend of the app using Jest (full log found in docs/ai-logs/11-app-testing.txt)
+
+**What I changed / checked:**
+- Checked that the test passed, and all of them succeeded. No bugs found, Typecheck and lint are clean.
