@@ -12,9 +12,15 @@ export interface TestApp {
   db: Db;
 }
 
-export function createTestApp(): TestApp {
+/** A fresh, migrated in-memory database. Close it in afterEach. */
+export function createTestDb(): Db {
   const db = openDatabase(IN_MEMORY_DB_PATH);
   runMigrations(db);
+  return db;
+}
+
+export function createTestApp(): TestApp {
+  const db = createTestDb();
   // A plain object instead of process.env, so a developer's .env can never leak into tests.
   const env = loadEnv({ NODE_ENV: 'test', DB_PATH: IN_MEMORY_DB_PATH });
   const { app } = buildContainer({ env, db });
