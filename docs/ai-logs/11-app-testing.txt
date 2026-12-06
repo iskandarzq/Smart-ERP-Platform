@@ -1,0 +1,512 @@
+
+> <ide_opened_file>The user opened the file
+  d:\projects\Smart-ERP\docs\AI_USAGE_LOG.md in the IDE. This may or may not be
+  related to the current task.</ide_opened_file>
+
+> Set up backend tests with Jest + Supertest (the brief requires Jest or Mocha
+  and at least two tests). Plan first and wait for my approval, the same as
+  before.
+
+  Setup:
+  - Check server/package.json's module system and pick the Jest setup that
+  matches it (ts-jest, or the ESM route). Explain the choice, and keep the
+  config as simple as possible.
+  - Get one trivial test passing first (GET /api/health → 200) before writing
+  anything else.
+  - Integration tests use createApp with an in-memory SQLite database
+  (":memory:") through the existing container/buildContainer, so they never
+  touch server/data. Each test file gets a fresh database.
+  - Add "test" scripts to server/package.json and the root package.json.
+
+  Tests:
+  1. Unit, priority score: completed → 0; overdue scores the same as due today;
+  the score stays within 0–100; a larger quantity scores higher. Use a fixed
+  now.
+  2. Unit, OrderService with a fake repository (no SQLite): create with a past
+  due date → ValidationError on "dueDate"; updateStatus on an unknown id →
+  NotFoundError; an illegal transition → InvalidStatusTransitionError.
+  3. Integration (Supertest): POST valid → 201 with status "pending" and a
+  priorityScore; quantity -5 → 400 with path "quantity"; an extra body key →
+  400; GET returns the created order with correct meta; PATCH an allowed
+  transition → 200; unknown id → 404; malformed id → 400; illegal transition
+  → 409.
+  4. Concurrency: two simultaneous PATCHes moving the same pending order to
+  in_progress → exactly one 200 and one 409. Explain honestly what this proves,
+  given that better-sqlite3 is synchronous.
+
+  Don't change any behaviour in src/ to make a test pass. If a test reveals a
+  bug, stop and tell me. Use only existing dependencies plus jest, supertest,
+  their @types and whatever the chosen TS setup needs, and list them for
+  approval.
+
+  Verify: npm test passes from the root, plus typecheck, lint and format. Tell
+  me how long the suite takes to run.
+
+  When finished, give me a short explanation of each test file: what it checks
+  and why it's a unit or an integration test. I need to explain this in an
+  interview.
+
+● I'll look at the server code directly to plan this.
+
+  Read 1 file, listed 1 directory, ran 4 shell commands (ctrl+o to expand)
+
+● Updated plan
+  ⎿  /plan to preview
+
+● The test plan is ready, with a CommonJS setup on ts-jest, a concurrency test
+  that wouldn't catch a non-atomic update, and a fresh in-memory database per
+  test. The main risk is the server's TypeScript module: Preserve setting on
+  TypeScript 6, so the health-check test runs first, with a one-line fallback
+  ready. · summary
+
+● Approved Claude's plan
+  ⎿  Plan saved to: C:\Users\User\.claude\plans\pasted-content-id-c5f3-set-up-le
+     xical-hennessy.md · /plan to edit
+     Plan: backend tests with Jest + Supertest
+
+     Context
+
+     The brief requires backend tests (Jest or Mocha, at least two). The server
+     is already built for
+     testing: createApp doesn't listen, buildContainer({ env, db }) takes the DB
+     from outside,
+     loadEnv(source) accepts a plain object, calculatePriority(order, now) and
+     OrderService
+     take now as a parameter, and OrderService depends on the OrderRepository
+     interface. So no
+     src/ changes should be needed; tests only plug into existing seams.
+
+     Setup decision: ts-jest, CommonJS
+
+     - server/package.json has no "type", so the server is CommonJS. src/ also
+       relies on
+       __dirname (env.ts, migrate.ts), which only exists in CJS. The ESM route
+       (--experimental-vm-modules,
+       useESM, extensionsToTreatAsEsm) would fight that, so ts-jest in its
+       default CJS mode is
+       the match.
+     - @smart-erp/shared is "type": "module" and exports ./src/index.ts. That's
+       fine: Jest
+       resolves the workspace symlink to its real path (shared/src/..., not
+       under node_modules),
+       so ts-jest transforms it to CJS like any other .ts file. For .ts files
+       Jest decides ESM vs CJS
+       from extensionsToTreatAsEsm, not the package's "type".
+     - Type checking stays with tsc (npm run typecheck), which will now include
+       test/. If ts-jest
+       type-checks each file as well (it does unless transpile-only is on), I'll
+       check the speed and
+       switch to transpile-only if the type-check makes the suite noticeably
+       slower. The tsconfig already
+       has isolatedModules: true, so transpile-only is safe.
+     - Config goes in a "jest" key in server/package.json, not a jest.config.js.
+       That's one less
+       file, and a CJS .js config under server/ would trip ESLint's no-undef on
+       module, because
+       the Node globals only cover server/**/*.ts.
+     "jest": { "preset": "ts-jest", "testEnvironment": "node", "roots":
+     ["<rootDir>/test"] }
+     - Known risk: server/tsconfig.json uses module: Preserve /
+       moduleResolution: Bundler with
+       TypeScript 6.0.3. In CJS mode ts-jest switches module to CommonJS. If
+       that combination raises an
+       option error under TS 6, I'll give ts-jest a tsconfig override (module:
+       CommonJS) in the same
+       "jest" block and report it. The health-check checkpoint below is there to
+       catch exactly this.
+
+     Dependencies to approve (all devDependencies of server)
+
+     ┌──────────────────┬──────────┬───────────────────────────────────────┐
+     │     Package      │ Version  │                  Why                  │
+     ├──────────────────┼──────────┼───────────────────────────────────────┤
+     │ jest             │ ^30.5.2  │ test runner                           │
+     ├──────────────────┼──────────┼───────────────────────────────────────┤
+     │ ts-jest          │ ^29.4.15 │ TS transform; its peer deps allow     │
+     │                  │          │ jest 30 and TS <7                     │
+     ├──────────────────┼──────────┼───────────────────────────────────────┤
+     │ @types/jest      │ ^30.0.0  │ types for the describe/it/expect      │
+     │                  │          │ globals                               │
+     ├──────────────────┼──────────┼───────────────────────────────────────┤
+     │ supertest        │ ^7.3.2   │ HTTP assertions against the Express   │
+     │                  │          │ app                                   │
+     ├──────────────────┼──────────┼───────────────────────────────────────┤
+     │ @types/supertest │ ^7.2.1   │ its types                             │
+     └──────────────────┴──────────┴───────────────────────────────────────┘
+
+     Config / script changes
+
+     - server/package.json: "test": "jest", plus the "jest" block above.
+     - Root package.json already has "test": "npm run test --workspaces
+       --if-present". Shared and
+       client have no test script, so it will run only the server's. No change
+       needed; I'll confirm it
+       works rather than edit it.
+     - server/tsconfig.json: include: ["src", "test"], types: ["node", "jest"],
+       so typecheck
+       covers the tests. Trade-off: the Jest globals become visible to src/
+       types too. Avoiding that
+       would need a second tsconfig, which I don't think is worth it here.
+     - ESLint/Prettier: no config change. typescript-eslint already turns off
+       no-undef for .ts,
+       and test/ falls under the existing server/**/*.ts block.
+
+     Files
+
+     server/test/
+       helpers/test-app.ts                       createTestApp(): fresh :memory:
+     DB + migrations + buildContainer
+       integration/health.test.ts                checkpoint: GET /api/health →
+     200
+       unit/priority-score.test.ts               test 1
+       unit/order.service.test.ts                test 2 (fake repository,
+     inline)
+       integration/orders.test.ts                test 3
+       integration/orders.concurrency.test.ts    test 4
+
+     helpers/test-app.ts (reuses existing code only)
+
+     const db = openDatabase(IN_MEMORY_DB_PATH);          // db/connection.ts
+     runMigrations(db);                                    // db/migrate.ts
+     const env = loadEnv({ NODE_ENV: 'test', DB_PATH: IN_MEMORY_DB_PATH }); //
+     config/env.ts, never process.env
+     const { app } = buildContainer({ env, db });          // container.ts
+     return { app, db };                                   // caller closes db
+     in afterEach
+     Isolation: you asked for a fresh database per test file. I'll go one step
+     further and create one
+     in beforeEach, so tests within a file can't depend on each other's rows
+     (e.g. meta.total).
+     A :memory: database plus one migration takes about a millisecond.
+     server/data is never opened.
+
+     Order of work
+
+     1. Install deps, add the script and config, write health.test.ts + helper,
+        run until green.
+        Stop here and fix the setup before writing anything else.
+     2. priority-score.test.ts, with fixed now = new
+        Date('2026-06-15T12:00:00Z'):
+        - completed → 0 (even when due today with a large quantity)
+        - overdue (2026-06-10) scores the same as due today (2026-06-15), same
+          quantity
+        - range: it.each over extremes (qty 1 / 1,000,000 × far future / today /
+          long overdue) →
+          an integer within 0–100. The extremes should hit exactly 0 and 100.
+        - qty 10_000 scores higher than qty 10, same due date
+     3. order.service.test.ts: FakeOrderRepository implements OrderRepository
+        (Map-backed,
+        compare-and-set updateStatus), so the compiler keeps the fake in sync
+        with the interface. No
+        SQLite and no jest.fn mocks.
+        - create with past dueDate → rejects with ValidationError, details
+          contains { path: 'dueDate' },
+          and nothing is stored
+        - updateStatus on an unknown id → NotFoundError
+        - pending → completed → InvalidStatusTransitionError (from: 'pending',
+          to: 'completed')
+     4. orders.test.ts (Supertest). The due date is addDays(toIsoDate(new
+        Date()), 7) from shared,
+        because the controller reads the real clock:
+        - POST valid → 201, status: 'pending', priorityScore is an integer 0–100
+        - quantity: -5 → 400 VALIDATION_ERROR, details contain path: 'quantity'
+        - extra key (status: 'completed' on create) → 400. A strict-object
+          unknown key reports a root
+          path ('')
+        - GET after one POST → data equals [created], meta equals { page: 1,
+          limit: PAGE_LIMIT_DEFAULT, total: 1 }
+        - PATCH pending → in_progress → 200 with the new status
+        - PATCH a random valid UUID → 404 NOT_FOUND
+        - PATCH /api/orders/not-a-uuid → 400, details contain path: 'id'
+        - PATCH pending → completed → 409 INVALID_STATUS_TRANSITION
+     5. orders.concurrency.test.ts: create a pending order, then
+        Promise.all two PATCHes to in_progress → sorted statuses are [200, 409],
+        and the final row
+        is in_progress.
+
+     Concurrency test: what it does and doesn't prove
+
+     - It proves the contract: with two simultaneous requests, exactly one wins,
+       and the loser gets a
+       409 with the right code, not a 404 or 500 and not a second 200. That also
+       covers the
+       service's "write first, then read to tell 404 from 409" branch end to
+       end.
+     - It does not prove atomicity. better-sqlite3 is synchronous and the
+       repository's async
+       methods resolve straight away, so once a request reaches the controller,
+       its whole
+       read→check→write chain finishes in microtasks before the other request's
+       I/O callback can run.
+       A naive read-then-write service would very likely also pass this test.
+       The real guarantee is
+       the single conditional UPDATE … WHERE status IN (…), which also protects
+       multiple processes on
+       the same DB file, and this test doesn't exercise that.
+     - I'll write that explanation as a comment in the test file.
+     - Recommended, not implemented: a test that actually forces the
+       interleaving. Wrap the
+       repository so findById/updateStatus yield with setImmediate before
+       running, or test the
+       compare-and-set directly: a second updateStatus(id, 'in_progress',
+       ['pending']) on
+       SqliteOrderRepository returns null.
+
+     Rules I'll follow
+
+     - No changes to src/. If a test exposes a bug, I stop and report it instead
+       of adjusting
+       the test or the code.
+     - Auth isn't wired yet (app.ts notes it will be inserted later), so the
+       tests send no token.
+       When auth lands, the integration tests will need a login/token helper.
+
+     Verification
+
+     - npm test from the root: green. I'll report Jest's reported time and
+       wall-clock time npm test.
+     - npm run typecheck, npm run lint, npm run format:check: all clean.
+     - server/data/ is unchanged (no new .db writes; I'll check mtimes).
+     - At the end: a short explanation of each test file, saying what it checks
+       and why it's a unit or
+       an integration test, ready to use in your interview.
+
+● Approved. Installing the dependencies first.
+
+  Read 2 files, ran 1 shell command (ctrl+o to expand)
+
+● Update(server\package.json)
+  ⎿  Added 1 line
+       6    "scripts": {
+       7      "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+       8      "typecheck": "tsc -p tsconfig.json",
+       9 +    "test": "jest",                                            
+      10      "db:migrate": "tsx --env-file-if-exists=.env src/scripts/mi
+          grate.ts",
+      11      "db:seed": "tsx --env-file-if-exists=.env src/scripts/seed.
+          ts"
+      12    },
+
+● Update(server\package.json)
+  ⎿  Added 7 lines
+      29      "supertest": "^7.3.2",
+      30      "ts-jest": "^29.4.15",
+      31      "tsx": "^4.23.15"
+      32 +  },                                                           
+      33 +  "jest": {                                                    
+      34 +    "preset": "ts-jest",                                       
+      35 +    "testEnvironment": "node",                                 
+      36 +    "roots": [                                                 
+      37 +      "<rootDir>/test"                                         
+      38 +    ]                                                          
+      39    }
+      40  }
+
+● Update(server\tsconfig.json)
+  ⎿  Added 2 lines, removed 2 lines
+       4      "module": "Preserve",
+       5      "moduleResolution": "Bundler",
+       6      "lib": ["ES2022"],
+       7 -    "types": ["node"],                                         
+       7 +    "types": ["node", "jest"],                                 
+       8      "noEmit": true
+       9    },
+      10 -  "include": ["src"]                                           
+      10 +  "include": ["src", "test"]                                   
+      11  }
+
+● Write(server\test\helpers\test-app.ts)
+  ⎿  Wrote 22 lines to server\test\helpers\test-app.ts
+       1 // Builds the real app (real router, service, SQLite repository)
+          on a throwaway in-memory
+       2 // database, through the same composition root the server uses.
+         Nothing touches server/data.
+       3 import type { Express } from 'express';
+       4 import { loadEnv } from '../../src/config/env';
+       5 import { buildContainer } from '../../src/container';
+       6 import { IN_MEMORY_DB_PATH, openDatabase, type Db } from '../../
+         src/db/connection';
+       7 import { runMigrations } from '../../src/db/migrate';
+     … +15 lines (ctrl+o to expand)
+
+● Write(server\test\integration\health.test.ts)
+  ⎿  Wrote 21 lines to server\test\integration\health.test.ts
+      1 import request from 'supertest';
+      2 import { createTestApp, type TestApp } from '../helpers/test-app'
+        ;
+      3
+      4 describe('GET /api/health', () => {
+      5   let ctx: TestApp;
+      6
+      7   beforeEach(() => {
+      8     ctx = createTestApp();
+      9   });
+     … +12 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The health check passes on the first run, so the module: Preserve risk didn't
+  happen. Checking the full output for ts-jest warnings before moving on:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Setup works with the plain ts-jest preset and no overrides. Now writing the
+  unit tests.
+
+● Write(server\test\unit\priority-score.test.ts)
+  ⎿  Wrote 47 lines to server\test\unit\priority-score.test.ts
+       1 // Unit test: calculatePriority is a pure function, so it runs w
+         ith no app, no database and no
+       2 // mocks. A fixed `now` makes every expectation deterministic, w
+         hatever day the suite runs.
+       3 import type { OrderStatus } from '@smart-erp/shared';
+       4 import { QUANTITY_MAX } from '@smart-erp/shared';
+       5 import { calculatePriority } from '../../src/modules/orders/prio
+         rity-score';
+       6
+       7 const NOW = new Date('2026-06-15T12:00:00Z');
+     … +40 lines (ctrl+o to expand)
+
+● Write(server\test\unit\order.service.test.ts)
+  ⎿  Wrote 113 lines to server\test\unit\order.service.test.ts
+       1 // Unit test: OrderService runs against an in-memory fake reposi
+         tory instead of SQLite, so these
+       2 // tests check only the business rules (due date, 404 vs 409, tr
+         ansitions), not SQL or HTTP.
+       3 import { randomUUID } from 'node:crypto';
+       4 import type { OrderStatus } from '@smart-erp/shared';
+       5 import {
+       6   InvalidStatusTransitionError,
+       7   NotFoundError,
+       8   ValidationError,
+     … +105 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Both unit files pass (14 tests). Now the Supertest integration tests and the
+  concurrency test.
+
+● Write(server\test\integration\orders.test.ts)
+  ⎿  Wrote 125 lines to server\test\integration\orders.test.ts
+       1 // Integration test: real HTTP requests through the whole stack
+         (Express middleware, Zod
+       2 // validation, controller, service, SQLite repository, error han
+         dler) on a fresh in-memory
+       3 // database per test. Checks status codes and response bodies, i
+         .e. the API contract.
+       4 import { randomUUID } from 'node:crypto';
+       5 import request from 'supertest';
+       6 import { addDays, PAGE_LIMIT_DEFAULT, toIsoDate, type OrderDto }
+          from '@smart-erp/shared';
+     … +119 lines (ctrl+o to expand)
+
+● Write(server\test\integration\orders.concurrency.test.ts)
+  ⎿  Wrote 47 lines to server\test\integration\orders.concurrency.test.ts
+       1 // Integration test: two simultaneous requests race to make the
+         same status change.
+       2 //
+       3 // What this proves: the observable contract under a race. Exact
+         ly one request wins (200), the
+       4 // other gets 409 INVALID_STATUS_TRANSITION (not a second 200, a
+         nd not a 404 or 500), and the
+       5 // stored status is the winner's. That runs the service's "condi
+         tional write first, then read to
+       6 // tell 404 from 409" path end to end.
+     … +41 lines (ctrl+o to expand)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 24 tests pass from the root. Now typecheck, lint, format, and confirming
+  server/data wasn't touched:
+  Ran 1 shell command (ctrl+o to expand)
+
+● Typecheck and lint are clean, and the database files have their original
+  timestamps. Prettier flags one file. Checking whether that came from me:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 24 tests in 5 files pass with npm test from the root. Jest reports about
+  2.3 s with a warm cache and 6–8 s on the first run, about 5.7 s wall-clock.
+  Typecheck and lint are clean. No src/ file changed, no test turned up a bug,
+  and the database files in server/data kept their original timestamps.
+
+  One formatting warning, not from this work: npm run format:check flags
+  docs/AI_USAGE_LOG.md. That file is unchanged since your last commit (d1395b0),
+  and every file I added or edited passes Prettier. I left it alone; npx
+  prettier --write docs/AI_USAGE_LOG.md fixes it.
+
+  Setup: ts-jest in CommonJS mode, because the server package has no "type"
+  field and uses __dirname. The plain ts-jest preset worked on the first run.
+  The TypeScript-settings problem I was worried about didn't happen, so the Jest
+  config is just three lines in server/package.json. The root test script
+  already existed and only runs the server's tests. server/tsconfig.json now
+  includes test/ and the Jest types, so typecheck covers the tests. Dependencies
+  added: the five you approved, with no extras.
+
+  The test files, for your interview
+
+  priority-score.test.ts (server/test/unit/priority-score.test.ts) (unit):
+  checks the priority formula. Completed orders score 0, an overdue order scores
+  the same as one due today, the score is always a whole number from 0 to 100
+  (exactly 0 and 100 at the extremes), and a bigger quantity scores higher.
+  - Why unit: calculatePriority is a pure function. It takes the order and a
+    fixed now and has no clock, database or HTTP, so it's tested on its own and
+    gives the same result every day.
+
+  order.service.test.ts (server/test/unit/order.service.test.ts) (unit): checks
+  the service's business rules. A past due date throws ValidationError on
+  dueDate and nothing is saved, an unknown id throws NotFoundError, and pending
+  → completed throws InvalidStatusTransitionError.
+  - Why unit: the service gets a hand-written in-memory fake repository instead
+    of SQLite. That works because the service depends on the OrderRepository
+    interface (dependency inversion). The test checks only the rules, not SQL or
+    HTTP.
+  - Fake rather than mocks: the fake implements the real interface, so the
+    compiler catches it if the interface changes.
+
+  orders.test.ts (server/test/integration/orders.test.ts) (integration): sends
+  real HTTP requests with Supertest and checks status codes and response bodies:
+  - 201 on create, with status pending and a valid priority score
+  - 400 with path: "quantity" for quantity -5
+  - 400 for an extra body key
+  - GET returns the created order with the right page, limit and total
+  - 200 for an allowed status change
+  - 404 for an unknown id, 400 for a malformed id, 409 for an illegal transition
+  - Why integration: each request goes through every real layer: middleware, Zod
+    validation, controller, service, the SQLite repository and the error
+    handler. Each test gets a fresh in-memory database built with the same
+    buildContainer the server uses, so it never touches the real database.
+
+  orders.concurrency.test.ts
+  (server/test/integration/orders.concurrency.test.ts) (integration): two
+  simultaneous requests try to move the same pending order to in_progress.
+  Exactly one gets 200, the other gets 409, and the stored status ends up
+  in_progress.
+  - What it proves: the behaviour a client sees during a race. The losing
+    request gets a proper 409, not a 500 and not a second success.
+  - What it doesn't prove: that the update is atomic. better-sqlite3 is
+    synchronous, so each request's read, check and write finish before the other
+    request's code gets to run. A naive read-then-write version would very
+    likely pass too.
+  - The real protection: the single conditional UPDATE … WHERE status IN (…),
+    which also holds when several processes share one database file. This
+    explanation is in the file's header comment.
+
+  health.test.ts (server/test/integration/health.test.ts) (integration): the
+  first test I got passing. GET /api/health returns 200 with a fresh in-memory
+  database.
+
+  helpers/test-app.ts (server/test/helpers/test-app.ts): opens an in-memory
+  database, runs the migrations, and builds the app with loadEnv given a plain
+  object, so a local .env file can't affect the tests. Each test gets its own
+  database, so tests can't depend on rows another test created.
+
+  Recommendations (not implemented)
+
+  - Prove the atomic update: wrap the repository so it pauses between its calls,
+    which makes a naive version fail. Or test the database update directly: a
+    second pending → in_progress update on the same order should return null.
+  - Auth: when login is added, the integration tests will need a helper that
+    gets a token, plus a 401 test.
+
+  Nothing is committed yet.
