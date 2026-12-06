@@ -19,7 +19,7 @@ attention first.
 
 ## Getting started
 
-**Requirements:** Node.js [version you used, e.g. 22.x] and npm.
+**Requirements:** Node.js 24.16.0 and npm.
 
 First time only, from the project root:
 
@@ -212,6 +212,12 @@ The same limits are enforced twice: by the Zod schemas in `shared/` and by
 database has indexes on `status` and `due_date`, the columns used for filtering
 and sorting.
 
+### Allowed status changes
+
+pending → in_progress\
+in_progress → pending | completed\
+completed → (none: terminal)
+
 ## Testing
 
 ```bash
@@ -256,13 +262,6 @@ file.
   database and API. Other parts of the ERP (inventory, customers, invoicing)
   would talk to it through its API instead of reading its tables directly. The
   current module structure (`modules/orders`) makes that split easier.
-
-
-### Allowed status changes
-
-pending → in_progress\
-in_progress → pending | completed\
-completed → (none: terminal)
 
 ## Where AI could fit
 
@@ -997,6 +996,6 @@ reviewer, not just on my PC.
 - On GitHub, the README's diagram shows, the AI usage log expands, and the links
   to `docs/ai-logs/` work.
 
-**Result:** Dasboard is fully visible, all orders are visible, functions are working normally (order creation, order viewing, order status change), .env file remains optional.
+**Result:** Dashboard is fully visible, all orders are visible, functions are working normally (order creation, order viewing, order status change), .env file remains optional.
 
 </details>
