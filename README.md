@@ -975,7 +975,7 @@ change. It also updated the README's test counts and tables.
 - Asked for a header comment explaining why a read-then-write version would
   fail this test.
 
-**Verified by:** [N] tests in [N] files pass with `npm test`; typecheck, lint and
+**Verified by:** 25 tests in 6 files pass with `npm test`; typecheck, lint and
 format are clean.
 
 **Full log:** [12-atomic-update-test.txt](docs/ai-logs/12-atomic-update-test.txt)
@@ -997,7 +997,6 @@ reviewer, not just on my PC.
 - On GitHub, the README's diagram shows, the AI usage log expands, and the links
   to `docs/ai-logs/` work.
 
-**Result:** [Everything worked first time. / What failed, how I fixed it, and
-that the re-clone then passed.]
+**Result:** Dasboard is fully visible, all orders are visible, functions are working normally (order creation, order viewing, order status change), .env file remains optional.
 
 </details>
